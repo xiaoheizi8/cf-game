@@ -274,6 +274,25 @@ html, body {
 }
 
 #toast .big { font-size: 22px; color: var(--gold2); border-left-color: var(--ghost); text-shadow: 0 0 14px rgba(255, 180, 60, .45); }
+
+/* 连杀公告：不要信息条的盒子，只要砸在屏幕上的字 */
+#toast div.stk {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: 900 clamp(30px, 5.2vw, 58px) / 1.05 Impact, "Arial Black", sans-serif;
+  letter-spacing: .1em;
+  color: #ffd257;
+  text-shadow: 0 0 20px rgba(255, 165, 40, .9), 0 3px 0 #6a3c00, 0 0 44px rgba(255, 120, 20, .5);
+  animation: stkin .55s cubic-bezier(.18, 1.5, .4, 1) both, stkout .5s ease-in 1.55s both;
+}
+#toast div.stk.mega {
+  color: #ff8a3c;
+  font-size: clamp(36px, 6.6vw, 74px);
+  text-shadow: 0 0 28px rgba(255, 95, 20, .95), 0 4px 0 #5a1800, 0 0 60px rgba(255, 70, 10, .6);
+}
+@keyframes stkin { 0% { opacity: 0; transform: scale(2.4, 2.4); } 42% { opacity: 1; transform: scale(.94, .9); } 100% { opacity: 1; transform: scale(1, 1); } }
+@keyframes stkout { to { opacity: 0; transform: scale(1.12) translateY(-14px); filter: blur(3px); } }
 @keyframes tin { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 
 #board {

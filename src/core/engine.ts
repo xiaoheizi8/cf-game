@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ScreenState } from './screenstate';
 
 export type Quality = 'low' | 'mid' | 'high';
 
@@ -13,8 +14,8 @@ export class Engine {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
-  readonly vmScene = new THREE.Scene();
-  readonly vmCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  /** 屏幕状态层（受击/低血量/濒死/出生保护/颗粒/色差） */
+  readonly screen: ScreenState;
   quality: Quality;
   scale = 1;
   private raf = 0;
@@ -37,6 +38,7 @@ export class Engine {
       this.renderer.shadowMap.type = THREE.PCFShadowMap;
     }
     this.camera = new THREE.PerspectiveCamera(opts.fov, innerWidth / innerHeight, 0.05, 400);
+    this.screen = new ScreenState(this.renderer, this.scene, this.camera, opts.quality);
     this.scene.fog = new THREE.Fog(0x1a1410, 26, 130);
     addEventListener('resize', () => this.resize(), { passive: true });
     addEventListener('orientationchange', () => setTimeout(() => this.resize(), 120), { passive: true });
@@ -56,6 +58,9 @@ export class Engine {
     this.renderer.setSize(innerWidth, innerHeight, false);
     this.camera.aspect = innerWidth / innerHeight;
     this.camera.updateProjectionMatrix();
+    // composer 内部的 render target 不会跟着 canvas 走，必须显式 resize，
+    // 否则改窗口尺寸后画面会被拉伸/糊掉
+    this.screen.resize(innerWidth, innerHeight);
   }
 
   setFov(f: number) {
@@ -73,8 +78,10 @@ export class Engine {
       this.frameTimes.push(dt);
       if (this.frameTimes.length > 40) this.frameTimes.shift();
       this.onFrame(dt, now / 1000);
-      this.renderer.render(this.scene, this.camera);
-      if (this.vmScene.visible && this.vmScene.children.length) this.renderer.render(this.vmScene, this.vmCamera);
+      // 单一渲染路径：枪模是 camera.add(rig) 挂在主相机上的，
+      // 原来这里紧跟的 vmScene 第二次 render 是死代码（vmScene 永远没有子节点），
+      // 而且 renderer.autoClear 默认 true，第二次 render 会把第一次擦掉。
+      this.screen.render();
     };
     this.raf = requestAnimationFrame(step);
   }

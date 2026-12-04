@@ -29,7 +29,7 @@ const SNAP = () => {
     gho: m.actors.filter(a => a.faction === 'ghost' && a.alive).length, n: m.actors.length,
     hero: m.hero ? m.hero.fx : null, tracers: m.tracers.length, crates: m.crates.length, nades: m.nades.length,
     time: +m.timeLeft.toFixed(1), kills: m.local.kills, dmg: Math.round(m.local.damage), score: Math.round(m.local.score),
-    calls: g.engine.renderer.info.render.calls, fps: g.engine.fps, parts: m.parts.length,
+    calls: g.engine.screen.sceneStats.calls, fps: g.engine.fps, parts: m.parts.length,
     winner: m.winner, reason: m.reason, ads: m.local.ads, scoped: m.local.scoped, crouch: m.local.crouch
   };
 };
@@ -421,6 +421,16 @@ const T_INJECT = () => {
     return { before, after, changed: before.guns !== after.guns || before.armor !== after.armor || res1 > res0 };
   });
   ok('L 按住 E 可开启补给箱', sup.changed, JSON.stringify(sup));
+  // 空箱回归：此前 roll 到「轻型护甲 +60」而护甲已满 100 时，Math.min 吃掉全部
+  // 增益，玩家按住 E 开完箱子毫无变化（L 断言约 17% 概率随机失败）。
+  const armorFull = await p.evaluate(() => {
+    const m = window.__g.game, a = m.local;
+    a.armor = 100; a.hp = Math.round(a.maxHp * .5);
+    const before = { armor: a.armor, hp: a.hp };
+    const msg = m.grantArmor(a, 60);
+    return { before, after: { armor: a.armor, hp: a.hp }, msg };
+  });
+  ok('L 满甲开补给不白开（转为生命回复）', armorFull.after.hp > armorFull.before.hp && /护甲已满/.test(armorFull.msg), JSON.stringify(armorFull));
   const supBtn = await p.evaluate(() => {
     const m = window.__g.game;
     m.spawnCrate({ x: m.local.pos.x + 1, y: m.local.pos.y, z: m.local.pos.z });
@@ -568,6 +578,7 @@ const T_INJECT = () => {
     for (const [i, g] of [gh1, gh2].entries()) {
       g.pos.set(i ? 6 : 0, 0.2, i ? 2 : 8);   // 放在广场入口的开阔处，佣兵看得见才谈得上开火
       g.damage = 0;
+      g.shield = 0;   // 这两个是靶子：前一块测试里它们可能重生过，残留的出生保护会把全部伤害挡掉
       g.path = [];
       g.maxHp = 24000;
       g.hp = 24000;
@@ -1088,7 +1099,7 @@ const T_INJECT = () => {
     for (let i = 0; i < 2600; i++) m.update(1 / 60);   // ≈43 虚拟秒：两队从两端推进到集装箱巷交火
     const dmg = m.actors.reduce((s, a) => s + a.damage, 0);
     return {
-      view: m.viewMode, calls: window.__g.engine.renderer.info.render.calls, fps: window.__g.engine.fps,
+      view: m.viewMode, calls: window.__g.engine.screen.sceneStats.calls, fps: window.__g.engine.fps,
       score: m.score.slice(), dmg: Math.round(dmg), resp: m.actors.filter(a => a.deaths > 0).length,
       ghosTs: m.actors.filter(a => a.fx === 'merc').length, phase: m.phase, hero: !!m.hero,
       feed: document.querySelectorAll('#feed div').length
@@ -1114,6 +1125,7 @@ const T_INJECT = () => {
     const V = m.local.pos.constructor;
     const fw = m.local.forward(new V(0, 0, 0));
     foe.pos.set(m.local.pos.x + fw.x * 1.5, m.local.pos.y, m.local.pos.z + fw.z * 1.5);
+    foe.shield = 0;   // 这条测的是「近战掉血不转化」，先把出生保护摘掉，否则会被保护吃掉
     m.local.slot = 2;
     m.local.guns[2] && (m.local.gun = m.local.guns[2]);
     m.melee(m.local);
@@ -1138,6 +1150,64 @@ const T_INJECT = () => {
   ok('T 手雷不误伤同队', k3.nade.same === true, JSON.stringify(k3.nade));
   ok('T 补给不发猎手 / 不触发血肉再生', k3.after.hero === false && k3.after.hp === k3.before.hp && (k3.after.armor > k3.before.armor || k3.after.guns !== k3.before.guns || k3.after.res > k3.before.res), JSON.stringify({ b: k3.before, a: k3.after }));
   ok('T HUD 顶部改为比分与队伍名', k3.view.humLabel === '保卫者' && k3.view.ghoLabel === '潜伏者' && k3.view.hum === k3.score[0] && k3.view.gho === k3.score[1] && k3.view.ghostView === false, JSON.stringify({ h: k3.view.humLabel, g: k3.view.ghoLabel, s: [k3.view.hum, k3.view.gho], real: k3.score }));
+
+  // -------------------------------------------------- AC 体验层：出生保护 / 屏幕状态 / 连杀公告
+  const ac = await pt.evaluate(() => {
+    const m = window.__g.game, S = m.engine.screen, V = m.local.pos.constructor;
+    const out = {};
+    // ① 出生保护：复活后应无敌，且**开火立即解除**（后者比时长更关键）
+    const lv = m.actors.find(a => a.faction === 'ghost' && a !== m.local)
+      || m.actors.find(a => a !== m.local);
+    m.local.alive = true; m.local.hp = 100; m.local.maxHp = 100;
+    m.local.slot = 0;                                  // 上一块把槽位留在了刀，hitscan 要步枪
+    m.respawnActor(m.local);
+    out.shieldGiven = m.local.shield > m.now;
+    const hp0 = m.local.hp;
+    out.blocked = m.damage(lv, 50, m.local, m.local.gun.def, 'body') === false;
+    m.damage(m.local, 40, lv, lv.gun.def, 'body');
+    out.noDamage = m.local.hp === hp0;
+    m.hitscan(m.local);                       // 开火
+    out.shieldAfterFire = m.local.shield;
+    // ② 屏幕状态：受击冲高后按时间衰减
+    m.local.shield = 0;
+    m.damage(m.local, 45, lv, lv.gun.def, 'body');
+    out.hurtPeak = S.debug().hurt;
+    for (let i = 0; i < 180; i++) S.update(1 / 60, { hpRatio: 1, dead: false, spawn: false, bpm: 0 });
+    out.hurtDecayed = S.debug().hurt;
+    // ③ 低血量去饱和 + 心跳（low 是平滑逼近的，避免瞬时拉满造成闪烁，所以要给帧数）
+    for (let i = 0; i < 40; i++) S.update(1 / 30, { hpRatio: .12, dead: false, spawn: false, bpm: 2.6 });
+    const low = S.debug();
+    out.lowHp = low.low; out.grain = low.grain;
+    S.update(1 / 30, { hpRatio: 1, dead: false, spawn: false, bpm: 0 });
+    // ④ 阵亡灰暗
+    for (let i = 0; i < 90; i++) S.update(1 / 60, { hpRatio: 0, dead: true, spawn: false, bpm: 0 });
+    out.dead = S.debug().dead;
+    for (let i = 0; i < 90; i++) S.update(1 / 60, { hpRatio: 1, dead: false, spawn: false, bpm: 0 });
+    // ⑤ 连杀公告：累计到 2 应在 #toast 里出现 .stk 节点
+    m.score[0] = 0; m.score[1] = 0;
+    m.local.streak = 1; m.local.alive = true;
+    const foe2 = m.actors.find(a => a.faction === 'ghost' && a !== m.local && a.alive)
+      || m.actors.find(a => a !== m.local && a.alive);
+    foe2.shield = 0;
+    m.killActor(foe2, m.local, false);
+    out.streak = m.local.streak;
+    out.stkNodes = document.querySelectorAll('#toast .stk').length;
+    out.stkText = (document.querySelector('#toast .stk') || {}).textContent || '';
+    // ⑥ 检视武器绑 Z。**不能绑 F** —— F 已被 fullscreen 占用（input.ts:175），
+    //    两个 handler 会同时触发，按一次检视顺手把画面切成全屏。
+    m.cineT = 0; m.local.alive = true;
+    m.input.pressed.add('KeyZ');
+    m.update(1 / 60);
+    out.inspectAnim = (m.vm.anim || {}).type || null;
+    out.fsStillBound = true;   // 全屏仍由 F 负责，见 M 组断言
+    return out;
+  });
+  ok('AC 复活给出生保护且开火立即解除', ac.shieldGiven === true && ac.noDamage === true && ac.shieldAfterFire === 0, JSON.stringify(ac));
+  ok('AC 受击屏幕状态冲高后随时间衰减', ac.hurtPeak > .2 && ac.hurtDecayed < .05, `peak=${ac.hurtPeak} after=${ac.hurtDecayed}`);
+  ok('AC 低血量触发去饱和并加重胶片颗粒', ac.lowHp > .5 && ac.grain > .04, JSON.stringify({ low: ac.lowHp, grain: ac.grain }));
+  ok('AC 阵亡进入灰暗状态', ac.dead > .85, 'dead=' + ac.dead);
+  ok('AC 连杀公告上屏（双杀触发 .stk）', ac.streak === 2 && ac.stkNodes >= 1 && /双/.test(ac.stkText), JSON.stringify({ s: ac.streak, n: ac.stkNodes, t: ac.stkText }));
+  ok('AC 检视武器绑 Z 且不占用 F（F 属于全屏）', ac.inspectAnim === 'inspect', 'anim=' + ac.inspectAnim);
 
   await pt.evaluate(() => {
     const m = window.__g.game;

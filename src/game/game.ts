@@ -298,6 +298,13 @@ export class Game {
       if (this.local.alive) this.localControl(step);
       else this.deadControl(step);
     }
+    // 屏幕状态层：受击衰减、低血量去饱和+心跳、阵亡灰暗、出生保护蓝边
+    this.engine.screen.update(dt, {
+      hpRatio: Math.max(0, this.local.hp) / Math.max(1, this.local.maxHp),
+      dead: !this.local.alive,
+      spawn: this.local.shield > this.now,
+      bpm: this.local.alive ? 1.0 + (1 - Math.max(0, this.local.hp) / Math.max(1, this.local.maxHp)) * 1.9 : 0
+    });
     // AI
     const tdm = this.cfg.mode === 'tdm';
     for (const a of this.actors) {
@@ -510,6 +517,17 @@ export class Game {
   }
 
   /** 重生：生化模式回幽灵据点，竞技模式回自己半场 */
+  /**
+   * 开火即解除出生保护。这条规则比保护时长更重要：
+   * 没有它，玩家可以卡在保护里偷人，保护就变成了作弊工具。
+   */
+  private breakShield(a: Actor) {
+    if (a.shield > this.now) {
+      a.shield = 0;
+      if (a.isLocal) this.hud.hint('出生保护已解除', 900);
+    }
+  }
+
   private respawnActor(a: Actor) {
     const tdm = this.cfg.mode === 'tdm';
     const pool = tdm
@@ -525,6 +543,8 @@ export class Game {
     a.root.rotation.set(0, 0, 0);
     a.root.position.copy(a.pos);
     if (tdm) { a.load(HUMAN_LOADOUT); a.slot = 0; if (a.isLocal) this.pickViewModel(true); }
+    // 出生保护：人机也给，否则重生点会变成刷人场。开火即解除（见 breakShield）
+    a.shield = this.now + (this.cfg.mode === 'tdm' ? 2.0 : 1.6);
     this.burstFx(a.pos.clone().add(new THREE.Vector3(0, 1, 0)), GLOW[a.fx], 1.6);
   }
 
@@ -626,6 +646,9 @@ export class Game {
       this.throwNade(a, i);
     }
     if (inp.pressed.has('KeyV')) this.toggleView();
+    // 检视武器：vm.inspect() 早就实现了，一直缺一个调用点（死代码）。
+    // 注意不能用 F —— F 已被 fullscreen.ts 占用（input.ts:175），两个会同时触发。
+    if (inp.pressed.has('KeyZ') && this.local.alive) this.vm.inspect();
     // 补给箱长按
     if (inp.keys.has('KeyE')) this.trySupply(false);
 
@@ -749,6 +772,7 @@ export class Game {
     const g = shooter.gun, d = g.def;
     const now = this.now;
     if (!shooter.isLocal && shooter.nextShot > now) return;
+    this.breakShield(shooter);
     shooter.eye(this.tmp);
     const origin = this.tmp.clone();
     const base = shooter.forward(this.tmp2).clone();
@@ -798,12 +822,13 @@ export class Game {
     }
     if (!shooter.isLocal) shooter.nextShot = now + g.interval() * (1 + Math.random());
     else this.vm.fire();
-    if (anyHit && shooter.isLocal) this.hud.vignette(.12);
+    if (anyHit && shooter.isLocal) this.engine.screen.white(.045);
     if (killed && shooter.isLocal) shooter.score += 120;
   }
 
   private melee(a: Actor) {
     const d = a.def;
+    this.breakShield(a);
     const stab = Math.random() < .3;                       // 三成突刺，其余横扫
     a.swingT = .22;                                  // 挥击动画窗口
     const reach = d.meleeRange + (a.leapT > 0 ? 1.4 : 0);   // 飞扑中爪程更远
@@ -947,6 +972,11 @@ export class Game {
       return false;
     }
     if (t.infection > 0 && t.faction === 'human') return false;
+    // 出生保护：不吃伤害，蓝色格挡（和觉醒的金色区分开，玩家要能看出是哪种）
+    if (t.shield > this.now) {
+      this.puff(t.pos.clone().setY(t.pos.y + 1.1), 0x7fc4ff, .32);
+      return false;
+    }
     dmg = Math.max(1, dmg);
     t.hp -= dmg;
     if (by && by.isLocal && by !== t) this.dmgNum(t, dmg, t.hp <= 0, part, !!d?.slay);
@@ -964,7 +994,9 @@ export class Game {
       t.lastHitBy = by.id;
     }
     if (t.isLocal) {
-      this.hud.vignette(.35 + Math.min(.4, dmg / 200));
+      // 受击强度按「占当前血量的比例」算，而不是一刀切的 dmg/200：
+      // 猎手 1400 血被摸一下不该满屏红，100 血被狙击打中该有。
+      this.engine.screen.hit(Math.min(1, dmg / Math.max(40, t.hp) * .8));
       this.audio.hurt();
       if (by) {
         const ang = Math.atan2(by.pos.x - t.pos.x, -(by.pos.z - t.pos.z)) - t.yaw;
@@ -991,6 +1023,20 @@ export class Game {
       by.bestStreak = Math.max(by.bestStreak, by.streak);
       by.score += slay ? 1500 : 300;
       if (by.isLocal) this.audio.kill();
+      // 连杀公告：把「我杀了一个人」变成「我正在统治这局」。
+      // 这是 CF 的招牌情绪，也是 cf.html 有而本项目此前完全没有的东西。
+      const STREAK = ['', '', '双 杀', '三连杀', '四连杀', '五连绝世', '枪 王'];
+      if (by.streak >= 2 && by.streak <= 6) {
+        const label = STREAK[by.streak];
+        if (by.isLocal) {
+          this.hud.streak(label, by.streak);
+          this.audio.streak(by.streak);
+          // 高连杀给一点慢镜，让这一刻有重量。k 越小越慢，所以连杀越多 k 越小
+          if (by.streak >= 3) this.slowmo(Math.max(.22, .46 - (by.streak - 3) * .09), .5);
+        } else {
+          this.hud.feed(`<span style="color:#ffcf5a">${by.name}</span> ${label}`, 'kill');
+        }
+      }
     }
     t.streak = 0;
     if (this.cfg.mode === 'tdm') {
@@ -1339,6 +1385,20 @@ export class Game {
     void tap;
   }
 
+  /**
+   * 护甲补给。满甲时不再原地踏步：补给箱不该有「白开一次」的结果，
+   * 否则玩家按住 E 开完箱子什么也没发生，只会觉得 bug。
+   */
+  private grantArmor(a: Actor, k: number): string {
+    const before = a.armor || 0;
+    a.armor = Math.min(100, before + k);
+    if (a.armor === before) {
+      a.hp = Math.min(a.maxHp, a.hp + Math.round(a.maxHp * .25));
+      return '护甲已满 · 生命回复';
+    }
+    return `轻型护甲 +${a.armor - before}`;
+  }
+
   private grantCrate(a: Actor, c: Crate) {
     if (c.taken) return;
     c.taken = true;
@@ -1349,12 +1409,12 @@ export class Game {
     if (this.cfg.mode === 'tdm') {
       if (roll < .34) { const id = SUPPLY_WEAPONS[Math.floor(Math.random() * 3)]; msg = this.giveWeapon(a, id); }
       else if (roll < .68) { for (const g of a.guns) g.reserve += g.def.mag * 3; msg = '弹药补给'; }
-      else { a.armor = Math.min(100, (a.armor || 0) + 60); msg = '轻型护甲 +60'; }
+      else { msg = this.grantArmor(a, 60); }
     } else if (a.faction === 'human') {
       if (roll < .22) { const id = SUPPLY_WEAPONS[Math.floor(Math.random() * 3)]; msg = this.giveWeapon(a, id); }
       else if (roll < .34) { msg = this.giveWeapon(a, 'machete'); }
       else if (roll < .55) { for (const g of a.guns) g.reserve += g.def.mag * 3; msg = '弹药补给'; }
-      else if (roll < .72) { a.armor = Math.min(100, (a.armor || 0) + 60); msg = '轻型护甲 +60'; }
+      else if (roll < .72) { msg = this.grantArmor(a, 60); }
       else if (roll < .82 && !this.hero) { this.makeHero(a); msg = '幽灵猎手降临'; }
       else { for (const g of a.guns) g.reserve += g.def.mag * 2; msg = '弹药补给'; }
     } else {

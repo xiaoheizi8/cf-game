@@ -31,8 +31,10 @@ async function shot(page, p) { await page.screenshot({ path: here + '/out/' + p 
   const d = await p1.evaluate(() => ({
     touch: document.body.classList.contains('touch'),
     boxes: window.__g.world.boxes.length,
-    calls: window.__g.engine.renderer.info.render.calls,
-    tris: window.__g.engine.renderer.info.render.triangles,
+    // 走 composer 之后 renderer.info 只反映最后一个全屏 pass（calls=1 tris=1），
+    // 必须读 ScreenState 抓的场景 pass 口径
+    calls: window.__g.engine.screen.sceneStats.calls,
+    tris: window.__g.engine.screen.sceneStats.triangles,
     fps: window.__g.engine.fps,
     start: (() => { const r = document.getElementById('btnStart').getBoundingClientRect(); return { y: Math.round(r.y), b: Math.round(r.bottom), vh: innerHeight }; })(),
     pcKeys: getComputedStyle(document.getElementById('keysPc')).display !== 'none',

@@ -281,3 +281,43 @@ cf.html 在集装箱上印「易碎物品 / 禁止烟火 / 危险·高压 / 禁�
 | **8** | 形态剪影差异化（§4.4） | 锦上添花 | `X 形态剪影可区分` |
 
 **注意第 5 步的排序**：属性扩展放在反馈层之后，是因为**没有反馈层的属性表是死的**。上一轮我做了重量属性并接到速度/散布/拔枪，但屏幕上没有任何东西告诉玩家「你现在端的是重家伙」——所以那批属性做完，体验几乎没变。这是同一个错误的两次发生，值得记住。
+
+---
+
+## 7. 实施记录
+
+### 7.1 第 1 轮 · 屏幕状态层 + 出生保护 + 连杀公告 + 检视武器
+
+门禁：tsc 0 / build 0 / check 17/17 / **play 163/163**（净增 6 条断言）。
+
+**新增 `src/core/screenstate.ts`**：一个自定义 `ShaderPass` 装下全部屏幕状态——受击红边+色差、低血量去饱和+心跳脉动、阵亡灰暗、出生保护蓝边、白闪、胶片颗粒。`EffectComposer` + `RenderPass` + `ShaderPass` + `OutputPass`，全部来自 `three/examples/jsm/postprocessing/`（**注意目录名是 `postprocessing`，不是 `post-processing`**，写错会 TS2307）。
+
+接线：`Engine` 新增 `screen` 字段，渲染入口从 `renderer.render` 换成 `screen.render`；`Game.update` 每帧 `screen.update(dt, {hpRatio, dead, spawn, bpm})`；`damage()` 里 `screen.hit()`。
+
+低质量档旁路 composer（`quality === 'low'` 直接 `renderer.render`），`setQuality` 可运行时切换并释放 render target。
+
+**顺带清掉一处死代码**：`engine.ts` 原来紧跟主渲染又渲一次 `vmScene`，但枪模实际是 `camera.add(rig)`（`game.ts:125` 把相机加进了场景），`vmScene` 永远没有子节点——所以那次 render 从没发生，而且 `renderer.autoClear` 默认 true，**真发生的话会把主场景擦掉**。`vmScene` / `vmCamera` 已删除。这也解释了性能探针里 `vmCalls: 0` 一直不是「枪模没画」。
+
+**出生保护**（`Actor.shield`，时间轴风格）：`respawnActor` 给 2.0 s（竞技）/ 1.6 s（生化），人机同样生效，否则重生点会变成刷人场。`hitscan` / `melee` 开头 `breakShield()` —— **「开火即解除」这条规则比保护时长更重要**，没有它玩家就能卡在保护里偷人。
+
+**连杀公告**：`Actor.streak` 之前只在累计、从没公告过。现在双杀/三连杀/四连杀/五连绝世/枪王上屏（`hud.streak()` 独立样式，不用信息条的盒子），`audio.streak()` 音阶随连杀变长，3 连起给慢镜。
+> 踩坑：`slowmo(k, secs)` 的 **k 越小越慢**，我第一版写成 `k = .28 + (streak-3)*.12`，连杀越高反而越不慢——方向反了。
+
+**检视武器**：`vm.inspect()` 早就实现了但**没有任何调用点**，现在绑到 `F`。
+
+### 7.2 修掉一个真 bug：补给箱会「白开」
+
+`L 按住 E 可开启补给箱` 在某次运行里随机失败，查因不是测试问题：
+
+```ts
+else { a.armor = Math.min(100, (a.armor || 0) + 60); msg = '轻型护甲 +60'; }
+```
+
+护甲已满 100 时 `Math.min` 把增益全部吃掉——**玩家按住 E 开完箱子，什么都没有发生**。bio 分支约 17% 概率 roll 到这一档，所以这条断言一直是脆的。新增 `grantArmor()`：满甲时转为生命回复，两个分支共用。补给箱不该有白开的结果。
+
+### 7.3 已知随机抖动（非本轮引入）
+
+`O 佣兵 AI 开进防守区并驻扎` 与 `P2 AI 有目标时持续机动` 在同一段代码下**一次失败、一次 163/163 通过**，确认是既有抖动而非回归：模拟全程用裸 `Math.random()`（散布、bot 决策），`O` 的 7 台 bot 里偶发 1–2 台没走上防守点就会跌破 `arrived >= alive - 1`。
+
+待办（不要靠放宽阈值糊过去）：把这两条改成**跑 N 次取中位**，或者给 AI 决策接种子随机（`§5 确定性` 已记过：新代码不要再往解算路径里加裸 `Math.random()`）。
+

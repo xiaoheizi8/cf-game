@@ -163,6 +163,18 @@ export class Hud {
     setTimeout(() => d.remove(), big ? 3400 : 2400);
   }
 
+  /**
+   * 连杀公告：大号金字横幅。和普通 toast 分开，因为它是这局里最值得被
+   * 看见的一条信息——要用不同的字体尺度、颜色和动效。
+   */
+  streak(text: string, n: number) {
+    const d = document.createElement('div');
+    d.className = 'stk' + (n >= 5 ? ' mega' : '');
+    d.textContent = text;
+    this.t.toast.appendChild(d);
+    setTimeout(() => d.remove(), 2100);
+  }
+
   hint(text: string, ms = 2600) {
     const h = this.t.hint;
     h.textContent = text;

@@ -100,6 +100,17 @@ export class Audio {
   hero() {
     [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => this.tone(.3, f, f * 1.02, .22, 'triangle'), i * 130));
   }
+  /** 连杀号角：越高连杀音阶越长越亮，让「统治这局」有听觉上的分量 */
+  streak(n: number) {
+    const scale = [523, 659, 784, 1046, 1318, 1568];
+    const cnt = Math.min(scale.length, Math.max(2, n));
+    for (let i = 0; i < cnt; i++) {
+      const f = scale[i];
+      setTimeout(() => this.tone(.22, f, f * 1.01, .17, 'triangle'), i * 85);
+    }
+    if (n >= 5) setTimeout(() => this.env(.5, .5, 'lowpass', 900, 1.4, -500), cnt * 85);
+  }
+
   boom() { this.env(.7, .7, 'lowpass', 700, 1, -600); this.tone(.5, 90, 28, .5, 'square'); }
   ui() { this.tone(.05, 800, 1200, .1, 'square'); }
 }
