@@ -82,12 +82,16 @@ export class Gun {
   interval() {
     return 60 / this.def.rpm;
   }
-  /** 当前弹道散布（弧度） */
+  /**
+   * 当前弹道散布（弧度）。机动性差的重枪端不稳是双重的：腰射基础散布放大，
+   * 移动中的惩罚放大得更狠。系数以 3kg 为基准（≈1），所以 M4A1 与历史一致。
+   */
   cone(ads: boolean, moving: number, crouch: boolean) {
     const d = this.def;
     if (d.type === 'melee' || d.type === 'grenade') return 0;
-    const base = ads ? d.adsSpread : d.spread;
-    const mob = moving > 4.2 ? .012 : moving > 0.4 ? .006 : 0;
+    const wm = Math.min(1.1, Math.max(.7, 1 - (d.weight - 3) * .05));
+    const base = (ads ? d.adsSpread : d.spread * (1 + (1 - wm) * 1.4));
+    const mob = (moving > 4.2 ? .012 : moving > 0.4 ? .006 : 0) * (1 + (1 - wm) * 2.2);
     return base * (crouch && !ads ? .72 : 1) + mob + this.heat * (ads ? .35 : 1);
   }
   damageAt(dist: number) {

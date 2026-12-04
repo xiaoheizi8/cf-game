@@ -211,13 +211,26 @@ export function buildPyramid(scene: THREE.Scene, world: World): Pyramid {
     rub.translate(x + .5, .11, z - .4);
     decor(rub, 'dark');
   }
-  // 墙根沙堆：非碰撞，跑过去就是平地，但视觉上把「墙直接插在沙上」接顺了
-  for (let i = 0; i < 26; i++) {
-    const a = i / 26 * Math.PI * 2;
-    const r = 42.4 + (i % 3) * .5;
-    const g = new THREE.BoxGeometry(5 + (i % 4), .5, 3.4);
+  // 墙根沙堆：非碰撞，跑过去就是平地，但视觉上把「墙直接插在沙上」接顺了。
+  // 第一版用 5×0.5×3.4 的扁盒，结果看起来像地上扔了一堆木板——沙要堆成丘，
+  // 所以换成低矮的六棱台（顶面收小、底面摊开），贴墙一圈 + 塔基一圈。
+  for (let i = 0; i < 30; i++) {
+    const a = i / 30 * Math.PI * 2;
+    const ring = i % 2 ? 42.6 : 41.9;
+    const r = 2.4 + (i % 4) * .7;
+    const g = new THREE.CylinderGeometry(r * .18, r, .42 + (i % 3) * .1, 6);
     g.rotateY(a);
-    g.translate(Math.cos(a) * r, .1, Math.sin(a) * r);
+    g.translate(Math.cos(a) * ring, .04, Math.sin(a) * ring);
+    decor(g, 'sand');
+  }
+  // 塔基一圈：贴着方形轮廓走，不是圆形——45° 方向上正方形边界在 17√2≈24，
+  // 用固定半径会把沙堆埋进砖里。
+  for (let i = 0; i < 16; i++) {
+    const a = (i + .5) / 16 * Math.PI * 2;
+    const r = 1.7 + (i % 3) * .5;
+    const d = 17 / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a))) + 1.5;
+    const g = new THREE.CylinderGeometry(r * .2, r, .34, 6);
+    g.translate(Math.cos(a) * d, .02, Math.sin(a) * d);
     decor(g, 'sand');
   }
 

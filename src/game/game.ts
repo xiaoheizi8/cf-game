@@ -699,7 +699,9 @@ export class Game {
       this.hitscan(a);
       this.audio.shot(g.def.type as any);
       this.flash = .05;
-      const kick = g.def.recoil * (a.ads ? .55 : 1);
+      // 后坐吃重量：3kg 基准处 ≈1（M4A1 不变），巴雷特 +20%，封顶 1.25
+      const wr = Math.min(1.25, 1 + (g.def.weight - 3) * .02);
+      const kick = g.def.recoil * (a.ads ? .55 : 1) * wr;
       a.kick(kick * .8, (Math.random() - .5) * kick);
       if (a.isLocal) this.shake = Math.min(.5, this.shake + kick * 2.2);
       if (g.def.slow) a.slow = Math.max(a.slow, g.def.slow);
@@ -796,8 +798,6 @@ export class Game {
     }
     if (!shooter.isLocal) shooter.nextShot = now + g.interval() * (1 + Math.random());
     else this.vm.fire();
-    // 越重的枪后坐越压手：用携行重量给一个镜头抖动，AWM 和 MP5 手感立刻分开
-    if (shooter.isLocal) this.shake = Math.max(this.shake, Math.min(.3, d.weight * .02));
     if (anyHit && shooter.isLocal) this.hud.vignette(.12);
     if (killed && shooter.isLocal) shooter.score += 120;
   }
@@ -1802,7 +1802,9 @@ export class Game {
       cam.rotateZ(this.camRoll);
       // 第一人称枪模：后坐弹簧 / 切枪上膛 / 换弹 / 挥砍 全部由 ViewModel 驱动
       const wantAds = a.ads ? 1 : 0;
-      this.adsK += (wantAds - this.adsK) * Math.min(1, dt * 12);
+      // 举枪速度也吃重量：3kg 基准处仍是 12（M4A1 手感不变），巴雷特要慢一半多
+      const wr = THREE.MathUtils.clamp(1 - (a.gun.def.weight - 3) * .07, .45, 1.1);
+      this.adsK += (wantAds - this.adsK) * Math.min(1, dt * 12 * wr);
       const dYaw = a.yaw - this.lastYaw, dPitch = a.pitch - this.lastPitch;
       this.lastYaw = a.yaw;
       this.lastPitch = a.pitch;

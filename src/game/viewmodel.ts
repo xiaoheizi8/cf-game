@@ -112,10 +112,12 @@ export class ViewModel {
       gold: new THREE.MeshLambertMaterial({ color: 0xb0a487 }),
       blade: new THREE.MeshLambertMaterial({ color: 0xcfd6dc }),
       edge: new THREE.MeshLambertMaterial({ color: 0xeef3f7 }),
-      glove: new THREE.MeshLambertMaterial({ color: 0x474e58 }),
-      gloveDark: new THREE.MeshLambertMaterial({ color: 0x2b3138 }),
-      sleeve: new THREE.MeshLambertMaterial({ color: 0x3b4a5a }),
-      cuff: new THREE.MeshLambertMaterial({ color: 0x223040 }),
+      // 手套/袖子以前全是深灰蓝，和黑色枪身糊成一块铁。提亮一档，
+      // 手才从枪里分得出来（手指本来就细，再暗就彻底看不见了）。
+      glove: new THREE.MeshLambertMaterial({ color: 0x6f7885 }),
+      gloveDark: new THREE.MeshLambertMaterial({ color: 0x4a525c }),
+      sleeve: new THREE.MeshLambertMaterial({ color: 0x5a6a76 }),
+      cuff: new THREE.MeshLambertMaterial({ color: 0x39434f }),
     } as Record<string, THREE.Material>;
     this.flashMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(.34, .34),
@@ -415,12 +417,28 @@ export class ViewModel {
       m.rotation.x = rx;
       return m;
     };
-    // 双手 + 袖子：所有枪共用，位置随枪身微调
+    // 双手 + 袖子：所有枪共用，位置随枪身微调。
+    // 手不再是「一个拳头条 + 一根指节」：四根手指各自绕握把卷起来，
+    // 食指单独搭在扳机方向，右手握 pistol grip、左手托护木。
+    const fingers = (x: number, y: number, z: number, side: number, curl: number, idx = true) => {
+      for (let i = 0; i < 4; i++) {
+        const s = idx && i === 3 ? .55 : 1;                 // 食指伸向扳机，卷得少
+        const m = bx(.016, .026 * s, .05, x + (i - 1.5) * .021 * side, y - .008, z - .052, M.glove);
+        m.rotation.x = -curl * (idx && i === 3 ? .5 : 1);
+        const t = bx(.014, .022, .042, 0, -.028, .012, M.gloveDark);
+        t.rotation.x = -curl * .9;
+        m.add(t);
+      }
+      const th = bx(.019, .02, .055, x + .036 * side, y + .012, z - .03, M.glove);
+      th.rotation.x = -curl * .55;
+      th.rotation.z = .3 * side;
+    };
     const hands = (gx: number, gy: number, gz: number, fx: number, fy: number, fz: number, wide = 1) => {
-      bx(.07, .085, .1, gx, gy, gz, M.glove);                          // 握枪手
+      bx(.07, .085, .1, gx, gy, gz, M.glove);                          // 握枪手（右）
+      fingers(gx, gy, gz, 1, .95);
       bx(.022, .022, .06, gx - .03, gy - .02, gz - .05, M.gloveDark);  // 拇指压扳机
-      bx(.075, .08, .12, fx, fy, fz, M.glove);                          // 托护木手
-      bx(.024, .024, .07, fx + .04, fy - .02, fz - .05, M.gloveDark);  // 搭护木的指节
+      bx(.078, .08, .12, fx, fy, fz, M.glove);                          // 托护木手（左）
+      fingers(fx, fy, fz, -1, 1.15, false);
       // 小臂一律朝下出画：横着往相机方向伸会被透视拉成一根木条
       bx(.078, .05, .085, gx + .01, gy - .075, gz + .03, M.cuff);
       bx(.072, .2, .078, gx + .015, gy - .19, gz + .05, M.sleeve);
@@ -599,10 +617,14 @@ export class ViewModel {
           h.add(b, e, gd, hg);
           g.add(h);
         }
-        bx(.075, .085, .1, -.03, -.085, .05, M.glove);
-        bx(.075, .085, .1, .085, -.085, .05, M.glove);
-        bx(.072, .22, .078, -.04, -.2, .08, M.sleeve);
-        bx(.072, .22, .078, .09, -.2, .08, M.sleeve);
+        // 两只手分别握住各自的刀柄：掌心贴柄、四指卷过去，不是两个漂浮的方块
+        for (const side of [-1, 1]) {
+          const hx = side * .075, hy = -.05, hz = .075;
+          bx(.072, .08, .09, hx, hy, hz, M.glove);
+          fingers(hx, hy, hz, side, 1.15, false);
+          bx(.078, .05, .085, hx, hy - .075, hz + .02, M.cuff);
+          bx(.072, .22, .078, hx, hy - .19, hz + .04, M.sleeve);
+        }
         break;
       }
       default: {

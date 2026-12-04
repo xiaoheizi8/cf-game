@@ -1498,7 +1498,61 @@ const T_INJECT = () => {
   });
   ok('V 断柱是实体但不切断通路', scene.pillar && !scene.open && scene.path > 3, JSON.stringify(scene));
 
+  // ---- 双手 / 手持模型 ----
+  const held = await bt.evaluate(() => {
+    const m = window.__g.game, a = m.local;
+    const bb = (mesh) => {
+      mesh.geometry.computeBoundingBox();
+      const q = mesh.geometry.boundingBox;
+      return [+(q.max.x - q.min.x).toFixed(2), +(q.max.y - q.min.y).toFixed(2), +(q.max.z - q.min.z).toFixed(2)];
+    };
+    const ids = ['m4a1', 'mp5', 'deagle', 'awm', 'aa12', 'm134', 'knife', 'machete'];
+    a.load(ids);
+    const shapes = {};
+    for (let i = 0; i < ids.length; i++) {
+      a.slot = i;
+      const h = a.parts.handR.children.find(c => c.name === 'held');
+      shapes[ids[i]] = h ? bb(h) : null;
+    }
+    if (m.phase !== 'infect') m.beginInfection();
+    const g = m.actors.find(x => x.faction === 'ghost' && x.fx !== 'human');
+    const ghostHeld = g ? g.parts.handR.children.filter(c => c.name === 'held').length : -1;
+    const hu = m.actors.find(x => x.faction === 'human' && x.alive && x !== a);
+    m.makeHero(hu);
+    const heroR = hu.parts.handR.children.filter(c => c.name === 'held').length;
+    const heroL = hu.parts.handL.children.filter(c => c.name === 'held').length;
+    hu.setFx('human');
+    const backL = hu.parts.handL.children.filter(c => c.name === 'held').length;
+    // 第一人称：手指是独立小盒子，数一下网格数就知道手还是不是「馒头」
+    a.load(['m4a1']); a.slot = 0; m.pickViewModel(true);
+    let vmMeshes = 0;
+    m.vm.cur && m.vm.cur.traverse(o => { if (o.isMesh) vmMeshes++; });
+    // 散布吃重量，但 3kg 基准处必须与历史一致
+    const dM4 = a.gun.def;
+    const hipM4 = a.gun.cone(false, 0, false) / dM4.spread;
+    a.load(['barrett']); a.slot = 0;
+    const hipBar = a.gun.cone(false, 0, false) / a.gun.def.spread;
+    const runBar = a.gun.cone(false, 5.2, false);
+    a.load(['m4a1', 'deagle', 'knife', 'he']); a.slot = 0;
+    return {
+      shapes, ghostHeld, heroR, heroL, backL, vmMeshes,
+      hipM4: +hipM4.toFixed(3), hipBar: +hipBar.toFixed(3),
+      runRatio: +(runBar / a.gun.cone(false, 5.2, false)).toFixed(2)
+    };
+  });
+  const dims = Object.values(held.shapes).map(v => (v ? v.join('x') : '无'));
+  ok('W 第三人称手持模型按类别区分（不再是同一坨步枪）',
+    Object.values(held.shapes).every(v => v) && new Set(dims).size >= 7, JSON.stringify(held.shapes));
+  ok('W 猎手双手各持一把刀，变回人类后左手收起',
+    held.heroR === 1 && held.heroL === 1 && held.backL === 0, JSON.stringify([held.heroR, held.heroL, held.backL]));
+  ok('W 幽灵手里不挂武器（爪就是武器）', held.ghostHeld === 0, 'held=' + held.ghostHeld);
+  ok('W 第一人称手带手指（网格数远多于旧版 20 出头）', held.vmMeshes >= 30, 'meshes=' + held.vmMeshes);
+  ok('W 腰射散布吃重量但 3kg 基准不变',
+    Math.abs(held.hipM4 - 1) < .03 && held.hipBar > 1.15 && held.runRatio > 1.3,
+    JSON.stringify([held.hipM4, held.hipBar, held.runRatio]));
+
   // ---- 猎手觉醒演出 ----
+
 
   const wake = await bt.evaluate(() => {
     const m = window.__g.game, h = m.local;

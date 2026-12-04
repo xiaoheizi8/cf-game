@@ -42,6 +42,9 @@ type Rig = {
   /** 手部挂点：武器只挂这里，避免随前臂枢轴翻转而被上臂挡住 */
   handL: THREE.Group;
   handR: THREE.Group;
+  /** syncHeld：当前挂在手上的类别模板 + 共用材质 */
+  held: string;
+  litMat: THREE.Material;
   shinL: THREE.Group;
   shinR: THREE.Group;
   acc: THREE.Object3D;
@@ -76,7 +79,13 @@ export class Actor {
   moveAvg = 0;
   walkPhase = 0;
   guns: Gun[] = [];
-  slot = 0;
+  private _slot = 0;
+  get slot() { return this._slot; }
+  /** 切枪要顺手换掉第三人称手里那把，所以 slot 走 setter */
+  set slot(v: number) {
+    this._slot = v;
+    if (this.parts) this.syncHeld();
+  }
   ads = false;
   scoped = false;
   heroEnergy = 0;
@@ -155,6 +164,8 @@ export class Actor {
     this.maxHp = FX[fx].hp;
     this.hp = this.maxHp;
     this.parts = buildRig(this.root, fx, this.mats);
+    // buildRig 只挂默认的步枪/双刀模板，要按当前武器再同步一次
+    this.syncHeld();
     const g = PAL[fx].glow;
     this.parts.glow = g ? new THREE.PointLight(g, 3, 6, 2) : null;
     if (this.parts.glow) {
@@ -181,6 +192,30 @@ export class Actor {
     return THREE.MathUtils.clamp(1 - (this.def.weight - 3) * .05, .7, 1.1);
   }
 
+  /**
+   * 换枪时同步第三人称手里那把。以前角色不管拿什么都握着同一坨「步枪形状」：
+   * 补给箱捡了巴雷特还是它，切到军刀还是它，第三人称和观战视角一眼假。
+   * 模板按类别常驻缓存，clone 只复制变换，几何与材质共用一份。
+   */
+  syncHeld() {
+    if (!SOLDIER[this.fx] || !this.guns?.length) return;
+    const key = heldKeyFor(this.def, this.fx);
+    const p = this.parts;
+    if (key === p.held) return;
+    p.held = key;
+    const hands: [THREE.Group, string][] = [[p.handR, key], [p.handL, key === 'blade2' ? 'blade2' : 'none']];
+    for (const [hand, hk] of hands) {
+      const old = hand.getObjectByName('held');
+      if (old) hand.remove(old);
+      const m = heldMesh(hk, p.litMat);
+      if (m) {
+        m.name = 'held';
+        m.position.set(0, .02, -.09);
+        hand.add(m);
+      }
+    }
+  }
+
   load(ids: string[]) {
     this.guns = ids.map(i => new Gun(i));
     this.slot = 0;
@@ -195,6 +230,8 @@ export class Actor {
     this.root.clear();
     this.mats.length = 0;
     this.parts = buildRig(this.root, fx, this.mats);
+    // buildRig 只挂默认的步枪/双刀模板，要按当前武器再同步一次
+    this.syncHeld();
     const g = PAL[fx].glow;
     this.parts.glow = g ? new THREE.PointLight(g, 3, 6, 2) : null;
     if (this.parts.glow) {
@@ -416,6 +453,91 @@ function parts() {
 
 const DK = 0x1b1f24, MT = 0x2b2f34, WOOD = 0x3a2f26, GOLD = 0xffd25a, BONE = 0xf2eee2;
 
+/**
+ * 第三人称手持武器模板。以前角色不管拿什么都握着同一坨「步枪形状」：
+ * 从补给箱捡了巴雷特还是它，切到军刀还是它，第三人称和观战视角一眼假。
+ * 每类合并成一个 mesh 常驻缓存，Actor 之间 clone —— 几何和材质是同一份，
+ * 只有变换矩阵各自一份，所以 12 个 bot 换枪不会多出 12 份顶点数据。
+ */
+const HELD: Record<string, THREE.Mesh> = {};
+function heldMesh(key: string, mat: THREE.Material): THREE.Mesh | null {
+  let t = HELD[key];
+  if (!t) {
+    if (key === 'none') return null;
+    const P = parts();
+    switch (key) {
+      case 'rifle':
+        P.b(.07, .12, .22, 0, .01, .2, WOOD).b(.08, .11, .44, 0, 0, -.08, MT)
+         .b(.07, .08, .22, 0, .01, -.3, 0x22262a).b(.045, .05, .34, 0, .015, -.5, DK)
+         .b(.05, .05, .07, 0, .015, -.68, 0x111417).b(.075, .2, .11, 0, -.15, -.06, DK, .12)
+         .b(.05, .13, .06, 0, -.11, .06, 0x22262a, .35).b(.05, .12, .05, 0, -.1, -.34, 0x22262a)
+         .b(.05, .06, .16, 0, .1, -.14, DK).b(.03, .045, .4, 0, .07, -.28, MT);
+        break;
+      case 'smg':
+        P.b(.075, .11, .4, 0, 0, -.06, MT).b(.05, .05, .26, 0, .01, -.36, DK)
+         .b(.055, .26, .09, 0, -.16, -.02, DK, -.12).b(.05, .13, .06, 0, -.11, .08, 0x22262a, .3)
+         .b(.05, .05, .12, 0, .075, -.16, DK).b(.03, .03, .1, 0, .06, -.44, 0x111417);
+        break;
+      case 'pistol':
+        P.b(.06, .1, .26, 0, .01, -.08, MT).b(.035, .035, .1, 0, .02, -.24, DK)
+         .b(.055, .16, .07, 0, -.1, .02, 0x22262a, .22).b(.02, .03, .04, 0, .07, -.02, DK)
+         .b(.016, .02, .03, 0, .068, -.2, DK);
+        break;
+      case 'sniper':
+        P.b(.07, .11, .5, 0, 0, .04, MT).b(.035, .035, .7, 0, .01, -.5, DK)
+         .b(.06, .07, .3, 0, .11, -.12, 0x111417).b(.05, .05, .04, 0, .11, -.28, 0x9fe8ff)
+         .b(.06, .05, .05, 0, .11, .04, 0x111417).b(.07, .12, .2, 0, -.01, .28, WOOD)
+         .b(.05, .14, .06, 0, -.11, .1, 0x22262a, .3).b(.03, .09, .03, 0, -.06, -.62, DK, .5)
+         .b(.03, .09, .03, 0, -.06, -.62, DK, -.5);
+        break;
+      case 'shotgun':
+        P.b(.07, .11, .34, 0, 0, .12, WOOD).b(.06, .06, .62, 0, .03, -.24, DK)
+         .b(.055, .05, .58, 0, -.035, -.22, 0x2b2f33).b(.07, .08, .16, 0, -.04, -.26, WOOD)
+         .b(.05, .12, .06, 0, -.1, .12, 0x22262a, .3).b(.045, .045, .06, 0, .03, -.56, 0x111417);
+        break;
+      case 'mg':
+        P.b(.09, .13, .46, 0, 0, -.02, MT).b(.05, .05, .5, 0, .02, -.44, DK)
+         .b(.045, .045, .54, 0, -.05, -.4, 0x2b2f33).b(.14, .16, .2, -.02, -.14, .12, 0x33383d)
+         .b(.05, .14, .07, 0, -.12, .2, 0x22262a, .3).b(.06, .06, .14, 0, .09, -.1, DK)
+         .b(.03, .12, .03, 0, -.07, -.6, DK, .45).b(.03, .12, .03, 0, -.07, -.6, DK, -.45);
+        break;
+      case 'knife':
+        P.b(.05, .09, .16, 0, -.02, .06, WOOD).b(.12, .028, .05, 0, -.03, -.03, MT)
+         .b(.035, .05, .3, 0, -.02, -.2, 0xc9ced4, 0, 0, .04);
+        break;
+      case 'machete':
+        P.b(.05, .09, .18, 0, -.02, .07, 0x2b2f33).b(.13, .03, .05, 0, -.04, -.02, MT)
+         .b(.04, .062, .46, 0, -.02, -.26, 0xd6dbe0, 0, 0, .06)
+         .b(.02, .02, .44, .022, .012, -.27, 0xeef2f6);
+        break;
+      case 'blade2':
+        P.b(.05, .09, .16, 0, -.02, .04, WOOD).b(.13, .03, .05, 0, -.04, -.04, GOLD)
+         .b(.045, .06, .6, 0, -.03, -.34, GOLD);
+        break;
+      default:
+        return null;
+    }
+    t = P.take(new THREE.Group(), mat);
+    HELD[key] = t;
+  }
+  const m = t.clone() as THREE.Mesh;
+  m.material = mat;
+  return m;
+}
+/** 武器类别 → 手持模板 key。手雷没有手持模型（扔出去就空手，切回来再挂）。 */
+export function heldKeyFor(d: WDef, fx: Fx): string {
+  if (!SOLDIER[fx]) return 'none';
+  if (fx === 'hero') return 'blade2';
+  if (d.type === 'grenade') return 'none';
+  if (d.type === 'melee') {
+    // 按 id 而不是 slay 分：尼泊尔军刀的 slay 是 false，用 slay 判会退回 knife 模板，
+    // 结果近战两把刀在第三人称里长得一模一样（实测包围盒完全相同才发现）。
+    if (d.id === 'machete') return 'machete';
+    return 'knife';
+  }
+  return d.type;
+}
+
 function buildRig(root: THREE.Group, fx: Fx, mats: THREE.MeshLambertMaterial[]) {
   const c = PAL[fx];
   const sol = SOLDIER[fx];
@@ -521,6 +643,10 @@ function buildRig(root: THREE.Group, fx: Fx, mats: THREE.MeshLambertMaterial[]) 
     if (sol) {
       U.b(.16, .12, .2, 0, -.02, 0, AC).b(.15, .4, .15, 0, -.22, 0, CL).b(.14, .1, .14, 0, -.42, 0, AC);
       F.b(.13, .32, .13, 0, -.16, 0, CL).b(.13, .09, .13, 0, -.34, 0, AC).b(.12, .11, .14, 0, -.44, -.01, DK);
+      // 手指：四根绕握把卷过去 + 一根拇指。原来只有那块「手套馒头」，
+      // 据枪姿势明明已经把左手送到护木了，看着却像隔着手套挥空拳。
+      for (let i = -1; i <= 2; i++) F.b(.028, .032, .1, i * .034, -.5, -.07, DK, -.62);
+      F.b(.028, .03, .075, .058, -.465, -.02, DK, -.5, 0, -.38);
     } else {
       U.b(.15, .14, .15, 0, -.03, 0, SK).b(.14, .56, .14, 0, -.3, 0, SK).b(.13, .1, .13, 0, -.6, 0, SK);
       F.b(.12, .5, .12, 0, -.27, 0, SK).b(.15, .1, .2, 0, -.56, -.05, SK);
@@ -543,31 +669,19 @@ function buildRig(root: THREE.Group, fx: Fx, mats: THREE.MeshLambertMaterial[]) 
   };
   const LA = mkArm(-1), RA = mkArm(1);
 
-  // ---- 手持武器 ----
-  const W = parts(), WE = parts();
-  if (hero) {
-    W.b(.05, .09, .16, 0, -.02, .04, WOOD).b(.13, .03, .05, 0, -.04, -.04, GOLD).b(.045, .06, .6, 0, -.03, -.34, GOLD);
-  } else if (sol) {
-    W.b(.07, .12, .22, 0, .01, .2, WOOD)                 // 枪托
-     .b(.08, .11, .44, 0, 0, -.08, MT)                   // 机匣
-     .b(.07, .08, .22, 0, .01, -.3, 0x22262a)            // 护木
-     .b(.045, .05, .34, 0, .015, -.5, DK)                // 枪管
-     .b(.05, .05, .07, 0, .015, -.68, 0x111417)          // 消焰器
-     .b(.075, .2, .11, 0, -.15, -.06, DK, .12)           // 弹匣
-     .b(.05, .13, .06, 0, -.11, .06, 0x22262a, .35)      // 握把
-     .b(.05, .12, .05, 0, -.1, -.34, 0x22262a)           // 前握把
-     .b(.05, .06, .16, 0, .1, -.14, DK)                  // 瞄具
-     .b(.03, .045, .4, 0, .07, -.28, MT);                // 导轨
-    WE.b(.04, .04, .02, 0, .1, -.22, 0x9fe8ff);
-  }
-  if (W.n) {
-    const wm = W.take(RA.hand, lit);
-    wm.position.set(0, .02, -.09);   // 让握把正好落入手腕挂点
-    if (WE.n) { const em = WE.take(RA.hand, emis); em.position.copy(wm.position); }
-    if (hero) {
-      const L = parts();
-      L.b(.05, .09, .16, 0, -.02, .04, WOOD).b(.13, .03, .05, 0, -.04, -.04, GOLD).b(.045, .06, .6, 0, -.03, -.34, GOLD);
-      L.take(LA.hand, lit);
+  // ---- 手持武器：走类别模板，换枪时 syncHeld 负责换掉（见 Actor.syncHeld）----
+  if (sol) {
+    const hm = heldMesh(hero ? 'blade2' : 'rifle', lit);
+    if (hm) {
+      hm.name = 'held';
+      hm.position.set(0, .02, -.09);   // 让握把正好落入手腕挂点
+      RA.hand.add(hm);
+      if (hero) {
+        const l = heldMesh('blade2', lit)!;
+        l.name = 'held';
+        l.position.copy(hm.position);
+        LA.hand.add(l);
+      }
     }
   }
 
@@ -599,7 +713,9 @@ function buildRig(root: THREE.Group, fx: Fx, mats: THREE.MeshLambertMaterial[]) 
     armL: LA.arm, armR: RA.arm, legL: LL.leg, legR: LR.leg,
     foreL: LA.fore, foreR: RA.fore, handL: LA.hand, handR: RA.hand,
     shinL: LL.shin, shinR: LR.shin,
-    acc: RA.hand, glow: null as THREE.PointLight | null
+    acc: RA.hand, glow: null as THREE.PointLight | null,
+    /** syncHeld 换手持模型要用同一份 lit 材质（顶点色已烘进几何） */
+    litMat: lit as THREE.Material, held: hero ? 'blade2' : sol ? 'rifle' : 'none'
   };
 }
 
