@@ -4,6 +4,8 @@ import type { World } from '../world/collide';
 import type { GameMap, Spot } from '../world/pyramid';
 import { Nav } from './nav';
 import { Actor, FX, GLOW, SOLDIER, type Fx } from './actor';
+import { ViewModel } from './viewmodel';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Gun, WEAPONS, HUMAN_LOADOUT, SUPPLY_WEAPONS, type WDef } from './weapons';
 import type { Hud, HudView, Row, SlotInfo } from './hud';
 import type { Audio } from '../core/audio';
@@ -70,11 +72,21 @@ export class Game {
   private nades: Nade[] = [];
   private parts: Part[] = [];
   private tracers: Tracer[] = [];
+  /** 挥击弧光：共享几何 + 每次一个材质 */
+  private slashGeo: Record<string, THREE.BufferGeometry> = {};
+  private slashes: { mesh: THREE.Mesh; ttl: number; max: number; base: number; spin: number }[] = [];
+  /** 伤害飘字 */
+  private dmgNums: { pos: THREE.Vector3; ttl: number; text: string; kind: string }[] = [];
   private supplyT = 18;
   private camRoll = 0;
   private shake = 0;
-  private vm: THREE.Group | null = null;
+  private vm: ViewModel;
   private vmGun = '';
+  /** 机瞄收枪的平滑系数（0 腰射 ~ 1 瞄准） */
+  private adsK = 0;
+  /** 甩枪惯性用：上一帧视角 */
+  private lastYaw = 0;
+  private lastPitch = 0;
   private flash = 0;
   private nav: Nav;
   private g: Record<string, number> = {};
@@ -90,6 +102,7 @@ export class Game {
 
   constructor(private engine: Engine, private world: World, private map: GameMap, private hud: Hud, private audio: Audio, private input: Input) {
     this.nav = new Nav(world, map.bounds.minX, map.bounds.maxX, map.bounds.minZ, map.bounds.maxZ);
+    this.vm = new ViewModel(engine.scene, engine.camera);
     // 防守点必须站得住、而且导航真的走得过去：否则 AI 会一直顶在墙下
     const campPool: Spot[] = [
       ...map.heroSpots, ...map.supply,
@@ -230,6 +243,13 @@ export class Game {
     this.parts = [];
     for (const t of this.tracers) this.engine.scene.remove(t.line);
     this.tracers = [];
+    for (const s of this.slashes) {
+      this.engine.scene.remove(s.mesh);
+      (s.mesh.material as THREE.Material).dispose();
+    }
+    this.slashes = [];
+    this.dmgNums = [];
+    this.hud.dmgClear();
     for (const n of this.nades) this.engine.scene.remove(n.mesh);
     this.nades = [];
   }
@@ -281,6 +301,18 @@ export class Game {
     // AI
     const tdm = this.cfg.mode === 'tdm';
     for (const a of this.actors) {
+      // 掉出世界兜底：几何缝隙或异常位移导致 y 掉到世界外时拉回出生点，
+      // 否则会一直自由落体，看起来就是“人机卡住不动”
+      if (a.pos.y < -14) {
+        const sp = a.faction === 'ghost' ? this.map.ghostSpawns : this.map.humanSpawns;
+        const s = sp[(Math.random() * sp.length) | 0];
+        a.pos.set(s.x, s.y + .2, s.z);
+        a.vel.set(0, 0, 0);
+        a.stuckT = 0;
+        a.detour = null;
+        a.path = [];
+        if (!a.isLocal) this.audio.growl(1.6);
+      }
       if (a.isLocal || !a.alive) {
         if (!a.alive && a.respawnAt > 0 && this.now > a.respawnAt) this.respawnActor(a);
         continue;
@@ -289,6 +321,22 @@ export class Game {
       else this.botGhost(a, step);
       a.step(step, this.wish.set(0, 0, 0).copy(a.wish || new THREE.Vector3()), this.world, !!a.wantJump);
       a.wantJump = false;
+      // 卡进几何体自救：被击退/出生点/台阶挤进实体内部时，这个格子永远不可走，
+      // AI 的路径终点就到不了，全体僵尸会顶着墙磨——表现就是“人机不动”。
+      // 用零半径点测（躯干中点真在盒子内部）而不是身体盒，避免贴墙也算嵌入。
+      if (this.world.blocked(a.pos.x, a.pos.y + .9, a.pos.z, .02, .05, -1e9)) {
+        a.embedT += step;
+        if (a.embedT > .7) {
+          a.embedT = 0;
+          const alt = this.nav.nearestWalkable(a.pos.x, a.pos.z, 8);
+          if (alt) {
+            a.pos.set(alt.x, this.nav.groundAt(alt.x, alt.z, alt.y) + .05, alt.z);
+            a.vel.set(0, 0, 0);
+            a.path = []; a.stuckT = 0; a.detour = null;
+            if (!a.isLocal) this.audio.growl(.8);
+          }
+        }
+      } else a.embedT = 0;
       a.pose(step);
     }
     this.updateSupply(step);
@@ -609,6 +657,7 @@ export class Game {
     if (g.reloading || g.def.type === 'melee' || g.mag >= g.def.mag || g.reserve <= 0) return;
     g.reloadEnd = this.now + g.def.reload;
     this.audio.reload();
+    if (a.isLocal) this.vm.reload(g.def.reload, g.mag === 0);
   }
 
   private tryFire(a: Actor) {
@@ -716,7 +765,7 @@ export class Game {
       const end = origin.clone().addScaledVector(dir, bestT);
       if (bestA) {
         const dmg = g.damageAt(bestT) * (part === 'head' ? d.headMul : part === 'legs' ? d.legMul : 1);
-        const k = this.damage(bestA, dmg, shooter, d);
+        const k = this.damage(bestA, dmg, shooter, d, part);
         anyHit = true;
         killed = killed || k;
         this.puff(end, GLOW[bestA.fx], .5);
@@ -731,12 +780,14 @@ export class Game {
       if (d.type !== 'shotgun' || p === d.pellets - 1) this.tracer(origin, end, shooter.isLocal ? .9 : .5);
     }
     if (!shooter.isLocal) shooter.nextShot = now + g.interval() * (1 + Math.random());
+    else this.vm.fire();
     if (anyHit && shooter.isLocal) this.hud.vignette(.12);
     if (killed && shooter.isLocal) shooter.score += 120;
   }
 
   private melee(a: Actor) {
     const d = a.def;
+    const stab = Math.random() < .3;                       // 三成突刺，其余横扫
     a.swingT = .22;                                  // 挥击动画窗口
     const reach = d.meleeRange + (a.leapT > 0 ? 1.4 : 0);   // 飞扑中爪程更远
     a.eye(this.tmp);
@@ -755,25 +806,97 @@ export class Game {
         hit = t;
       }
     }
-    this.swing(a);
+    this.swing(a, stab);
+    if (a.isLocal) this.vm.melee(stab);
     this.audio.shot('melee');
     if (!hit) return;
     const end = origin.clone().addScaledVector(dir, Math.min(bt, d.meleeRange));
     if (this.cfg.mode === 'bio' && d.infect && hit.faction === 'human') {
+      this.clawFx(a, dir, end);
+      this.puff(end, 0x7ee36a, .8);
+      this.burstFx(end, 0x7ee36a, .55);
       if (hit.fx === 'hero') {
-        this.damage(hit, d.dmg, a, d);
+        this.damage(hit, d.dmg, a, d, 'melee');
       } else {
         this.infectPlayer(hit, a);
       }
-      this.puff(end, 0x7ee36a, .8);
     } else {
-      const k = this.damage(hit, d.dmg * (hit.fx === 'ghost' && !d.slay ? .55 : 1), a, d);
+      this.clawFx(a, dir, end);
+      const k = this.damage(hit, d.dmg * (hit.fx === 'ghost' && !d.slay ? .55 : 1), a, d, 'melee');
       this.puff(end, d.slay ? 0xffd25a : 0xff6a5a, .8);
+      // 命中反馈：受击者明显后仰
+      const kb = this.tmp.copy(hit.pos).sub(a.pos).setY(0).normalize().multiplyScalar(d.slay ? 2.2 : 1.5);
+      hit.vel.x += kb.x;
+      hit.vel.z += kb.z;
+      hit.hitT = .2;
       if (a.isLocal) {
         this.hud.hit(k);
         this.audio.hit();
       }
     }
+  }
+
+  /**
+   * 爪痕/刀光：三并列爪痕（按形态着色）或单条弧形刀光。
+   * 几何按类型共享，材质每次新建（几十字节，随 ttl 释放）。
+   */
+  private slashGeom(kind: string) {
+    let g = this.slashGeo[kind];
+    if (g) return g;
+    if (kind === 'claw') {
+      const parts: THREE.BufferGeometry[] = [];
+      for (let i = -1; i <= 1; i++) {
+        const p = new THREE.RingGeometry(.4 - Math.abs(i) * .04, 1.02, 8, 1, -.42 + i * .07, .84);
+        p.translate(i * .2, i * .05, 0);
+        parts.push(p);
+      }
+      g = mergeGeometries(parts, false)!;
+      parts.forEach(p => p.dispose());
+    } else if (kind === 'stab') {
+      g = new THREE.RingGeometry(.34, .9, 6, 1, -.26, .52);
+    } else {
+      g = new THREE.RingGeometry(.48, 1.14, 12, 1, -.72, 1.5);
+    }
+    this.slashGeo[kind] = g;
+    return g;
+  }
+
+  private slashFx(pos: THREE.Vector3, fwd: THREE.Vector3, col: number, kind: string, scale = 1, roll = 0) {
+    const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+    if (right.lengthSq() < .01) right.set(1, 0, 0);
+    const m = new THREE.Mesh(this.slashGeom(kind), new THREE.MeshBasicMaterial({
+      color: col, transparent: true, opacity: .95, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false
+    }));
+    m.position.copy(pos).addScaledVector(fwd, .3).add(new THREE.Vector3(0, .3, 0));
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), right);
+    m.rotateZ(roll);
+    m.renderOrder = 8;
+    const ttl = kind === 'claw' ? .3 : .24;
+    this.engine.scene.add(m);
+    this.slashes.push({ mesh: m, ttl, max: ttl, base: scale, spin: (Math.random() < .5 ? -1 : 1) * .5 });
+  }
+
+  /** 爪击命中的额外反馈：按形态着色的一团血雾（弧光统一由 swing 画） */
+  private clawFx(a: Actor, dir: THREE.Vector3, end: THREE.Vector3) {
+    if (a.faction === 'ghost') this.puff(end, GLOW[a.fx], .55);
+  }
+
+  /**
+   * 伤害飘字：只在本地玩家打出时生成。
+   * 复用团队竞技 hud.hit 的命中反馈思路——命中点投影到屏幕，短存活，池化 DOM。
+   */
+  private dmgNum(t: Actor, dmg: number, killed: boolean, part: string, slay: boolean) {
+    if (this.dmgNums.length > 28) this.dmgNums.shift();
+    const kind = killed ? 'kill' : part === 'head' ? 'head' : slay ? 'slay' : part === 'legs' ? 'legs' : 'hit';
+    const s = FX[t.fx].scale;
+    this.dmgNums.push({
+      pos: t.pos.clone()
+        .setY(t.pos.y + (part === 'head' ? 1.78 : 1.2) * s + (Math.random() - .5) * .18)
+        .add(new THREE.Vector3((Math.random() - .5) * .5, 0, (Math.random() - .5) * .5)),
+      ttl: .85,
+      text: String(Math.round(dmg)),
+      kind
+    });
   }
 
   private infectPlayer(t: Actor, by: Actor) {
@@ -782,6 +905,7 @@ export class Game {
     t.infBy = by.id;
     // 被抓的瞬间要给足信息：粒子 + 低吼 + 攻击者提示
     this.burstFx(t.pos.clone().add(new THREE.Vector3(0, 1.1, 0)), 0x7ee36a, 1.6);
+    if (by.isLocal) this.dmgNums.push({ pos: t.pos.clone().setY(t.pos.y + 1.95), ttl: .85, text: '感染', kind: 'infect' });
     this.audio.growl(1.05);
     if (t.isLocal) {
       this.hud.infectFx(true);
@@ -796,7 +920,7 @@ export class Game {
     }
   }
 
-  private damage(t: Actor, dmg: number, by: Actor | null, d: WDef | null): boolean {
+  private damage(t: Actor, dmg: number, by: Actor | null, d: WDef | null, part = 'body'): boolean {
     if (!t.alive) return false;
     if (t.iframe > 0) {
       // 觉醒无敌 / 重生保护：不掉血，但要有金色格挡反馈
@@ -807,6 +931,7 @@ export class Game {
     if (t.infection > 0 && t.faction === 'human') return false;
     dmg = Math.max(1, dmg);
     t.hp -= dmg;
+    if (by && by.isLocal && by !== t) this.dmgNum(t, dmg, t.hp <= 0, part, !!d?.slay);
     t.regen = 5;
     t.hitT = .12;
     // 重击让幽灵明显迟滞一步，人类才打得出「推进感」
@@ -902,6 +1027,7 @@ export class Game {
     this.engine.scene.add(m);
     this.nades.push({ mesh: m, vel: dir.multiplyScalar(16).add(new THREE.Vector3(0, 5, 0)), fuse: 2.4, owner: a.id });
     this.audio.shot('pistol');
+    if (a.isLocal) this.vm.throwNade();
     if (g.mag === 0) this.switchTo(a, 0);
   }
 
@@ -970,13 +1096,17 @@ export class Game {
     this.parts.push({ mesh: m, ttl: .62, max: .62, kind: 'burst', vel: new THREE.Vector3(s, s, s) });
   }
 
-  private swing(a: Actor) {
-    const m = new THREE.Mesh(new THREE.TorusGeometry(.5, .04, 4, 12, 1.6), new THREE.MeshBasicMaterial({ color: a.def.slay ? 0xffd25a : 0x9fffb0, transparent: true, opacity: .8, blending: THREE.AdditiveBlending }));
+  /** 挥击弧光：身体摆臂由 swingT 驱动，这里画世界里的爪痕/刀光（第一人称也要看得见） */
+  private swing(a: Actor, stab: boolean) {
+    const ghost = a.faction === 'ghost';
+    const col = ghost ? GLOW[a.fx] : a.def.slay ? 0xffd25a : 0xdfe6ec;
     a.eye(this.tmp);
-    m.position.copy(this.tmp).addScaledVector(a.forward(this.tmp2), .8);
-    m.lookAt(this.tmp.clone().add(a.forward(this.tmp2)));
-    this.engine.scene.add(m);
-    this.parts.push({ mesh: m, ttl: .24, max: .24, kind: 'swing' });
+    const dir = a.forward(this.tmp2).clone();
+    // 第一人称推远一点，免得贴脸糊屏
+    const pos = this.tmp.clone().addScaledVector(dir, a.isLocal && this.viewMode !== 1 ? .55 : 0);
+    this.slashFx(pos, dir, col, ghost ? 'claw' : stab ? 'stab' : 'slash',
+      ghost ? (a.fx === 'mother' ? 1.5 : a.fx === 'red' ? 1.25 : 1.1) : stab ? .8 : .95,
+      Math.random() * 1.2 - .6);
   }
 
   private updateFx(dt: number) {
@@ -1005,6 +1135,38 @@ export class Game {
         this.parts.splice(i, 1);
       }
     }
+    // 挥击弧光：扫掠 + 放大 + 淡出（几何共享，只释放材质）
+    for (let i = this.slashes.length - 1; i >= 0; i--) {
+      const s = this.slashes[i];
+      s.ttl -= dt;
+      const k = Math.max(0, s.ttl / s.max);
+      (s.mesh.material as THREE.MeshBasicMaterial).opacity = k * .95;
+      s.mesh.scale.setScalar(s.base * (.72 + (1 - k) * .5));
+      s.mesh.rotateZ(s.spin * dt * 1.2);
+      if (s.ttl <= 0) {
+        this.engine.scene.remove(s.mesh);
+        (s.mesh.material as THREE.Material).dispose();
+        this.slashes.splice(i, 1);
+      }
+    }
+    // 伤害飘字：把命中点投影到屏幕（和 hud.hit 同一套命中反馈，两种模式都走）
+    this.hud.dmgBegin();
+    if (this.dmgNums.length) {
+      const cam = this.engine.camera;
+      for (let i = this.dmgNums.length - 1; i >= 0; i--) {
+        const n = this.dmgNums[i];
+        n.ttl -= dt;
+        if (n.ttl <= 0) { this.dmgNums.splice(i, 1); continue; }
+        n.pos.y += dt * 1.15;
+        const p = n.pos.clone().project(cam);
+        if (p.z > 1) continue;                       // 相机背后
+        this.hud.dmgNum(
+          Math.round((p.x * .5 + .5) * innerWidth),
+          Math.round((-p.y * .5 + .5) * innerHeight),
+          n.text, n.kind, 1 - n.ttl / .85);
+      }
+    }
+    this.hud.dmgEnd();
     this.flash = Math.max(0, this.flash - dt);
     this.shake = Math.max(0, this.shake - dt * 2.2);
     // 感染转化 / 幽灵回血
@@ -1163,12 +1325,31 @@ export class Game {
     const eye = this.tmp.clone();
     const canSee = t && bd2(t, a) < 70 && this.nav.los(this.world, eye, t.pos.clone().setY(t.pos.y + 1.2));
     if (this.phase === 'prep' || !t || !canSee) {
-      // 去防守点
+      // 猎手只能近身，绝不能站桩等敌人上门；其他 bot 长时间看不到人也该换个位置搜
+      const hunt = a.fx === 'hero';
+      if (hunt && t) {
+        a.camp = { x: t.pos.x, y: t.pos.y, z: t.pos.z };
+      } else if (this.cfg.mode !== 'bio' && now > (a.roam || 0)) {
+        // 生化模式佣兵必须守住防守点（这是玩法本身），只有团队竞技才需要换点搜索
+        a.roam = now + 5 + Math.random() * 6;
+        const pool = a.faction === 'human'
+          ? (this.map.bSpawns ?? this.map.supply)
+          : (this.map.aSpawns ?? this.map.supply);
+        if (pool.length && Math.random() < .8) {
+          // 必须挑一个真的“别处”：离自己至少 10m，否则会在同一堆出生点里原地站桩
+          let s: Spot | null = null;
+          for (let k = 0; k < 6; k++) {
+            const c = pool[(Math.random() * pool.length) | 0];
+            if (Math.hypot(c.x - a.pos.x, c.z - a.pos.z) > 10) { s = c; break; }
+          }
+          if (s) a.camp = { x: s.x, y: s.y, z: s.z };
+        }
+      }
       const camp = a.camp as Spot;
       const d = Math.hypot(camp.x - a.pos.x, camp.z - a.pos.z);
       const dy = camp.y - a.pos.y;
-      if (d > 2.6) {
-        this.steer(a, camp, wish, dt, 5.0);
+      if (d > 1.8) {
+        this.steer(a, camp, wish, dt, hunt ? 6.6 : 5.0);
       } else if (dy > .6 && dy < 2.4 && a.onGround && d > 1.2) {
         // 台面差不到两米：往前挤并偶尔跳一下，爬不上就在台脚架枪
         wish.addScaledVector(this.tmp.set(-(camp.z - a.pos.z), 0, camp.x - a.pos.x).normalize(), .35);
@@ -1193,7 +1374,7 @@ export class Game {
       if (Math.random() < dt * .5) a.strafe = -(a.strafe as number);
     }
     if (wish.lengthSq() > 1) wish.normalize();
-    a.step(dt, wish.multiplyScalar(4.6), this.world, false);
+    wish.multiplyScalar(4.6);
     // 瞄准
     const lead = t.vel.clone().multiplyScalar(dist / 400);
     const aim = t.pos.clone().setY(t.pos.y + 1.1).add(lead);
@@ -1240,26 +1421,9 @@ export class Game {
         this.melee(a);
       }
       wish.set(0, 0, 0);
-      a.step(dt, wish, this.world, false);
       return;
     }
-    // 追击：BFS 路径
-    a.repath -= dt;
-    if ((a.repath as number) <= 0 || !(a.path || []).length) {
-      a.repath = .5 + Math.random() * .4;
-      const p = this.nav.path(a.pos.x, a.pos.z, t.pos.x, t.pos.z, .55);
-      a.path = p || [];
-    }
-    const path = a.path as THREE.Vector3[];
-    let goal: THREE.Vector3;
-    if (path.length) {
-      goal = path[0];
-      if (Math.hypot(goal.x - a.pos.x, goal.z - a.pos.z) < 1.1) path.shift();
-      if (!path.length) goal = t.pos.clone();
-    } else goal = t.pos.clone();
-    const dir = goal.clone().setY(a.pos.y).sub(a.pos.clone().setY(a.pos.y));
-    if (dir.lengthSq() > .001) wish.copy(dir.normalize());
-    // 冲刺技能
+    // 追击：统一寻路 + 防卡阶梯
     let sp = FX[a.fx].speed;
     if ((a.skill as number) > now) sp *= 1.55;
     else if (bd < 16 && now > (a.skillCd || 0)) {
@@ -1267,6 +1431,7 @@ export class Game {
       a.skillCd = now + 9;
       if (Math.random() < .3) this.audio.growl(1.2);
     }
+    this.followPath(a, t.pos.x, t.pos.z, dt, wish, sp);
     // 跳跃追击 / 飞扑：红幽灵扑得又远又猛，母体基本不扑，绿幽灵偶尔扑
     const leapR = a.fx === 'red' ? 12 : a.fx === 'mother' ? 6 : 9;
     const leapCd = a.fx === 'red' ? 2.6 : 3.6;
@@ -1277,25 +1442,107 @@ export class Game {
       wish.multiplyScalar(a.fx === 'red' ? 1.9 : 1.5);
       if (a.fx === 'red') this.audio.growl(.85);
     } else if (Math.random() < dt * .35) a.wantJump = true;
-    a.step(dt, wish.multiplyScalar(sp), this.world, !!a.wantJump);
-    a.wantJump = false;
     a.yaw = Math.atan2(-(t.pos.x - a.pos.x), -(t.pos.z - a.pos.z));
   }
 
-  private steer(a: Actor, spot: Spot, wish: THREE.Vector3, dt: number, speed: number) {
-    void dt;
-    a.repath -= .016;
+  /**
+   * 局部避障：nav 网格是“每格单一站立高度”，桥下/半遮挡格子会自相矛盾
+   * （脚下是平地，格子却认为地面在 4m 高的桥面上，于是四周全被判成悬崖）。
+   * 这时按本体感知选一个真正走得通的方向，优先靠近目标。
+   */
+  private localSteer(a: Actor, gx: number, gz: number, wish: THREE.Vector3, speed: number) {
+    const h = (a.crouch ? 1.3 : 1.75) * FX[a.fx].scale;
+    const r = FX[a.fx].r;
+    const y = a.pos.y + .12;
+    const want = Math.atan2(-(gx - a.pos.x), -(gz - a.pos.z));
+    let best = 0, bestScore = -1e9;
+    for (let k = 0; k < 12; k++) {
+      const ang = want + (k < 6 ? 0 : Math.PI) + ((k % 6) - 2.5) * .38;
+      const dx = -Math.sin(ang), dz = -Math.cos(ang);
+      let free = 1;
+      for (const t of [.9, 1.7]) {
+        if (this.world.blocked(a.pos.x + dx * t, y, a.pos.z + dz * t, r, h)) { free = 0; break; }
+      }
+      if (!free) continue;
+      // 越接近期望方向越好，略微偏好当前朝向避免抖动
+      const da = Math.abs(Math.atan2(Math.sin(ang - want), Math.cos(ang - want)));
+      const score = 1 / (1 + da) + (Math.abs(a.yaw - ang) < .8 ? .12 : 0);
+      if (score > bestScore) { bestScore = score; best = ang; }
+    }
+    if (bestScore < -1e8) return false;
+    wish.set(-Math.sin(best) * speed, 0, -Math.cos(best) * speed);
+    a.yaw = best;
+    return true;
+  }
+
+  /**
+   * 统一寻路 + 防卡阶梯。
+   * 旧版问题：path() 返回 null 时 AI 只是直线往目标挤，贴墙就永远不动；
+   * 航点被墙体挡住时又永远推进不了，人机集体“站桩”。
+   */
+  private followPath(a: Actor, gx: number, gz: number, dt: number, wish: THREE.Vector3, speed: number) {
+    const now = this.now;
+    if (a.detour && (now > a.detourT || a.detour.distanceTo(a.pos) < 1.8)) a.detour = null;
+    a.repath -= dt;
     let path = a.path as THREE.Vector3[] | undefined;
     if (!path || !path.length || (a.repath as number) <= 0) {
-      a.repath = 1.2;
-      path = this.nav.path(a.pos.x, a.pos.z, spot.x, spot.z, .55) || [];
+      a.repath = .6 + Math.random() * .5;
+      path = this.nav.path(a.pos.x, a.pos.z, gx, gz) || [];
       a.path = path;
+      a.wayT = 0;
     }
-    const g = path.length ? path[0] : new THREE.Vector3(spot.x, spot.y, spot.z);
-    if (path.length && Math.hypot(g.x - a.pos.x, g.z - a.pos.z) < 1.2) path.shift();
-    const d = new THREE.Vector3(g.x - a.pos.x, 0, g.z - a.pos.z);
-    if (d.lengthSq() > .01) wish.copy(d.normalize()).multiplyScalar(speed);
-    a.yaw = Math.atan2(-d.x, -d.z);
+    let goal: THREE.Vector3;
+    if (a.detour) goal = a.detour;
+    else if (path.length) {
+      goal = path[0];
+      a.wayT += dt;
+      // 走到了，或者在这个航点上磨太久（被几何挡住），都要推进
+      if (Math.hypot(goal.x - a.pos.x, goal.z - a.pos.z) < 1.1 || a.wayT > 1.6) {
+        path.shift();
+        a.wayT = 0;
+        if (!path.length) goal = new THREE.Vector3(gx, a.pos.y, gz);
+      }
+    } else goal = new THREE.Vector3(gx, a.pos.y, gz);
+    const dir = new THREE.Vector3(goal.x - a.pos.x, 0, goal.z - a.pos.z);
+    const want = dir.lengthSq() > .01;
+    if (want) wish.copy(dir.normalize()).multiplyScalar(speed);
+    // 脚下实际高度和格子站立高度对不上 = 单高度模型失效，直接走局部避障
+    const cell = this.nav.groundAt(a.pos.x, a.pos.z, a.pos.y);
+    const mismatch = Math.abs(cell - a.pos.y) > 1.2;
+    if ((!path.length || mismatch) && want) this.localSteer(a, gx, gz, wish, speed);
+    // 防卡阶梯：侧移 → 绕行 → 挪回最近可行格
+    // 防卡阶梯：用平均速度，单帧 realSpeed 会被“动一下磨三下”骗过去
+    const moving = a.moveAvg > .9 || !a.onGround;
+    if (want && !moving) a.stuckT += dt; else a.stuckT = Math.max(0, a.stuckT - dt * 3);
+    if (a.stuckT > .7) {
+      a.repath = 0;
+      a.path = [];
+      a.side = Math.random() < .5 ? -1 : 1;
+      if (a.onGround) a.wantJump = true;
+      if (!this.localSteer(a, gx, gz, wish, speed * .95)) {
+        const px = -wish.z * a.side * .9, pz = wish.x * a.side * .9;
+        wish.set(px, 0, pz);
+      }
+    }
+    if (a.stuckT > 2.2) {
+      const alt = this.nav.nearestWalkable(a.pos.x + (Math.random() - .5) * 12, a.pos.z + (Math.random() - .5) * 12, 3);
+      if (alt) { a.detour = alt; a.detourT = now + 4; }
+      a.stuckT = 1.4;
+    }
+    if (a.stuckT > 5) {                       // 真的被几何吞了：静默挪回最近可行格
+      const alt = this.nav.nearestWalkable(a.pos.x, a.pos.z, 3);
+      if (alt) { a.pos.set(alt.x, alt.y + .05, alt.z); a.vel.set(0, 0, 0); }
+      a.stuckT = 0;
+      a.detour = null;
+      a.path = [];
+    }
+    return want;
+  }
+
+  private steer(a: Actor, spot: Spot, wish: THREE.Vector3, dt: number, speed: number) {
+    this.followPath(a, spot.x, spot.z, dt, wish, speed);
+    const g = a.detour ?? (a.path || [])[0] ?? spot;
+    a.yaw = Math.atan2(-(g.x - a.pos.x), -(g.z - a.pos.z));
   }
 
   private scan(a: Actor, dt: number) {
@@ -1363,50 +1610,14 @@ export class Game {
     return { on: false, ready: false, v: 0, key: '' };
   }
 
+  /** 切枪：走 ViewModel 的 equip（带出枪/上膛动画），模型按 id 缓存不重建 */
   private pickViewModel(force = false) {
     const a = this.local;
-    const id = a.gun.def.id + (a.ads ? 'a' : '') + (a.scoped ? 's' : '');
-    if (!force && id === this.vmGun) return;
-    this.vmGun = id;
-    if (this.vm) {
-      this.engine.camera.remove(this.vm);
-      this.vm.traverse(o => {
-        const m = o as THREE.Mesh;
-        if (m.geometry) m.geometry.dispose();
-      });
-    }
-    const g = new THREE.Group();
     const d = a.gun.def;
-    const mk = (w: number, h: number, l: number, x: number, y: number, z: number, col: number) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), new THREE.MeshLambertMaterial({ color: col }));
-      m.position.set(x, y, z);
-      g.add(m);
-      return m;
-    };
-    const hand = 0xd8b489;
-    if (d.type === 'melee') {
-      const blade = d.slay ? 0xffd25a : d.infect ? 0x8ef07a : 0xcfd6dc;
-      mk(.05, .07, .5, .02, -.02, -.3, blade);
-      mk(.04, .05, .14, .02, -.03, -.02, 0x2a2118);
-      mk(.09, .11, .12, 0, -.06, .04, hand);
-      if (d.slay) mk(.05, .07, .5, -.14, -.02, -.28, blade);
-    } else if (d.type === 'grenade') {
-      mk(.11, .14, .11, 0, -.04, -.1, 0x46523a);
-      mk(.05, .04, .05, .04, .05, -.1, 0x2a2a2a);
-    } else {
-      const len = d.type === 'sniper' ? .95 : d.type === 'mg' ? .7 : d.type === 'shotgun' ? .55 : .48;
-      mk(.07, .09, len, 0, 0, -.28 - len / 4, d.color);
-      mk(.05, .16, .1, 0, -.12, -.16, 0x2b2f34);
-      mk(.06, .1, .18, 0, .04, -.02, 0x3a3f45);
-      if (d.type === 'sniper' && !a.scoped) mk(.05, .06, .2, 0, .1, -.3, 0x1c1f22);
-      if (d.type === 'mg') { mk(.14, .14, .3, 0, 0, -.5, 0x555a60); mk(.16, .16, .12, 0, -.16, -.3, 0x44484d); }
-      mk(.09, .12, .14, .01, -.09, .06, hand);
-      mk(.08, .08, .2, -.02, -.05, -.5 - len / 3, 0x22262a);
-    }
-    g.position.set(a.def.type === 'melee' ? .18 : .22, -.2, -.32);
-    if (a.scoped) g.visible = false;
-    this.engine.camera.add(g);
-    this.vm = g;
+    if (!force && d.id === this.vmGun) return;
+    this.vmGun = d.id;
+    this.vm.equip(d.id, force ? .35 : d.type === 'melee' ? .3 : .5);
+    this.vm.setTeam(a.faction);
   }
 
   private updateCamera(dt: number) {
@@ -1418,7 +1629,7 @@ export class Game {
       if (tgt) {
         tgt.root.visible = true;
         a.root.visible = false;
-        if (this.vm) this.vm.visible = false;
+        this.vm.setVisible(false);
         const e = tgt.eye(new THREE.Vector3());
         const f = tgt.forward(new THREE.Vector3());
         cam.position.copy(e).addScaledVector(f, -3.2).add(new THREE.Vector3(0, .8, 0));
@@ -1466,7 +1677,7 @@ export class Game {
       if (Math.abs(cam.fov - fovBase) > .01) { cam.fov = fovBase; cam.updateProjectionMatrix(); }
       c.root.visible = true;
       a.root.visible = c === a;
-      if (this.vm) this.vm.visible = false;
+      this.vm.setVisible(false);
       return;
     }
     if (this.viewMode === 1 && !a.scoped) {
@@ -1484,7 +1695,7 @@ export class Game {
       cam.lookAt(look);
       cam.rotateZ(this.camRoll);
       a.root.visible = true;
-      if (this.vm) this.vm.visible = false;
+      this.vm.setVisible(false);
       // 准星贴到真实弹线上
       const cp = eye.clone().addScaledVector(fw, 16).project(cam);
       const cr = document.getElementById('cross')!;
@@ -1492,7 +1703,7 @@ export class Game {
       cr.style.top = Math.round((-cp.y * .5 + .5) * innerHeight) + 'px';
     } else {
       a.root.visible = false;
-      if (this.vm) this.vm.visible = true;
+      this.vm.setVisible(!a.scoped);
       const cr = document.getElementById('cross')!;
       if (cr.style.left) {
         cr.style.left = '';
@@ -1505,12 +1716,20 @@ export class Game {
       cam.rotateY(a.yaw + a.punchY);
       cam.rotateX(a.pitch + a.punchP);
       cam.rotateZ(this.camRoll);
-      if (this.vm) {
-        const sway = Math.sin(performance.now() / 700) * .006 * adsK;
-        this.vm.position.set((a.def.type === 'melee' ? .18 : .22) * adsK + sway, -.2 * adsK + bob * .6 - a.gun.heat * .02, -.32 * adsK);
-        this.vm.rotation.x = a.gun.heat * .12 + (this.flash > 0 ? -.1 : 0);
-        this.vm.rotation.y = sway * 2;
-      }
+      // 第一人称枪模：后坐弹簧 / 切枪上膛 / 换弹 / 挥砍 全部由 ViewModel 驱动
+      const wantAds = a.ads ? 1 : 0;
+      this.adsK += (wantAds - this.adsK) * Math.min(1, dt * 12);
+      const dYaw = a.yaw - this.lastYaw, dPitch = a.pitch - this.lastPitch;
+      this.lastYaw = a.yaw;
+      this.lastPitch = a.pitch;
+      this.vm.update(dt, {
+        speed: a.speedNow,
+        onGround: a.onGround,
+        crouch: a.crouch,
+        ads: a.gun.def.ads && !a.scoped ? this.adsK : 0,
+        lookDX: Math.abs(dYaw) < .2 ? dYaw : 0,
+        lookDY: Math.abs(dPitch) < .2 ? dPitch : 0
+      });
     }
     cam.position.x += (Math.random() - .5) * sh;
     cam.position.y += (Math.random() - .5) * sh;

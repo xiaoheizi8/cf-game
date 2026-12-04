@@ -70,6 +70,10 @@ export class Actor {
   crouch = false;
   onGround = true;
   speedNow = 0;
+  /** 本帧真实位移速度（m/s）：撞墙时 vel 很大但这个为 0 */
+  realSpeed = 0;
+  /** realSpeed 的指数平均：抗“一步一停”抖动，AI 防卡用它判断是否真在前进 */
+  moveAvg = 0;
   walkPhase = 0;
   guns: Gun[] = [];
   slot = 0;
@@ -91,6 +95,8 @@ export class Actor {
 
   // ---- AI / 战斗状态（由 Game 读写）----
   camp: Spot2 = { x: 0, y: 0, z: 0 };
+  /** AI：下次换巡逻点的时间（this.now） */
+  roam = 0;
   think = 0;
   path: THREE.Vector3[] = [];
   repath = 0;
@@ -128,6 +134,18 @@ export class Actor {
   landT = 0;
   /** 待机呼吸偏移（只作用于头部位置） */
   breath = 0;
+  /** AI 防卡：想走却没走动的累计时间 */
+  stuckT = 0;
+  /** 躯干中点落在实体盒子里的持续时长：超过阈值说明被挤进几何体，需要自救 */
+  embedT = 0;
+  /** AI 防卡：当前航点已耗费的时间 */
+  wayT = 0;
+  /** AI 防卡：临时绕行目标（走到或超时后清空） */
+  detour: THREE.Vector3 | null = null;
+  /** AI 防卡：绕行目标过期时刻（this.now） */
+  detourT = 0;
+  /** AI 防卡：侧移方向 ±1 */
+  side = 1;
   private wasGround = true;
 
   constructor(name: string, fx: Fx) {
@@ -221,11 +239,17 @@ export class Actor {
     if (this.vel.y < -34) this.vel.y = -34;
     const d = new THREE.Vector3(this.vel.x * dt, this.vel.y * dt, this.vel.z * dt);
     const r = f.r, h = (this.crouch ? 1.3 : 1.75) * f.scale;
+    const lx = this.pos.x, lz = this.pos.z;
     const res = world.move(this.pos, d, r, h, .55);
     this.onGround = res.onGround;
     if (res.onGround && this.vel.y < 0) this.vel.y = 0;
     this.speedNow = Math.hypot(this.vel.x, this.vel.z);
-    this.walkPhase += this.speedNow * dt * 1.9;
+    // 真实位移速度：撞墙时 vel 不为零但位置不动，AI 防卡必须看这个而不是 speedNow
+    this.realSpeed = Math.hypot(this.pos.x - lx, this.pos.z - lz) / Math.max(dt, 1e-4);
+    // 单帧速度会被“动一下、磨三下”的抖动骗过去（防卡阶梯永远不触发），
+    // 所以再维护一个指数平均，AI 判断是否真的在前进时用它。
+    this.moveAvg = this.moveAvg * .88 + this.realSpeed * .12;
+    this.walkPhase += this.realSpeed * dt * 1.9;
     this.punchP *= Math.max(0, 1 - dt * 6.5);
     this.punchY *= Math.max(0, 1 - dt * 6.5);
     this.slow = Math.max(0, this.slow - dt * .8);

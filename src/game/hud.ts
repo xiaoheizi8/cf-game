@@ -70,8 +70,9 @@ export class Hud {
     this.renderPick(v.pick);
     this.set('hp', t.hp, Math.max(0, Math.ceil(v.hp)), (x: number) => t.hp.textContent = String(x));
     this.set('ap', t.ap, v.armor, (x: number) => t.ap.textContent = String(x));
-    this.set('mag', t.mag, v.mag, (x: number) => t.mag.textContent = String(x));
-    this.set('res', t.res, v.reserve, (x: number) => t.res.textContent = '/ ' + x);
+    // 近战槽的 mag 是 -1 哨兵，界面要显示 ∞ 而不是负数、也不显示备弹
+    this.set('mag', t.mag, v.mag < 0 ? '∞' : String(v.mag), (x: string) => t.mag.textContent = x);
+    this.set('res', t.res, v.mag < 0 ? '' : '/ ' + v.reserve, (x: string) => t.res.textContent = x);
     this.set('wn', t.wn, v.weapon, (x: string) => t.wn.textContent = x);
     this.set('hum', t.hum, v.hum, (x: number) => t.hum.textContent = String(x));
     this.set('gho', t.gho, v.gho, (x: number) => t.gho.textContent = String(x));
@@ -174,6 +175,43 @@ export class Hud {
     const m = this.t.hitm;
     m.className = kill ? 'k on' : 'on';
     setTimeout(() => m.classList.remove('on'), 200);
+  }
+
+  // ------------------------------------------------------------ 伤害飘字
+  /** 池化 DOM：每帧由 dmgBegin / dmgNum / dmgEnd 复用同一批节点 */
+  private dmgPool: HTMLDivElement[] = [];
+  private dmgCur = 0;
+  private dmgLayer: HTMLDivElement | null = null;
+
+  private dmgLayerGet() {
+    if (!this.dmgLayer) {
+      this.dmgLayer = document.createElement('div');
+      this.dmgLayer.id = 'dmgNums';
+      document.body.appendChild(this.dmgLayer);
+    }
+    return this.dmgLayer;
+  }
+  dmgBegin() { this.dmgCur = 0; }
+  dmgNum(x: number, y: number, text: string, kind: string, rise: number) {
+    let n = this.dmgPool[this.dmgCur];
+    if (!n) {
+      n = document.createElement('div');
+      this.dmgLayerGet().appendChild(n);
+      this.dmgPool[this.dmgCur] = n;
+    }
+    this.dmgCur++;
+    n.className = 'dn ' + kind;
+    n.textContent = text;
+    const k = kind === 'kill' || kind === 'head' ? 1.2 : 1;
+    n.style.transform = `translate(${x}px,${y - rise * 36}px) translate(-50%,-50%) scale(${k + rise * .1})`;
+    n.style.opacity = String(Math.max(0, 1 - rise * rise));
+  }
+  dmgEnd() {
+    for (let i = this.dmgCur; i < this.dmgPool.length; i++) this.dmgPool[i].style.opacity = '0';
+  }
+  dmgClear() {
+    for (const n of this.dmgPool) n.style.opacity = '0';
+    this.dmgCur = 0;
   }
 
   hurtDir(angle: number) {

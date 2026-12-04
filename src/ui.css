@@ -687,6 +687,23 @@ body.touch .pcOnly { display: none !important; }
 #skill small { position: absolute; inset: 0; display: grid; place-items: center; font-size: 10px; letter-spacing: 2px; }
 #skill.ready { border-color: var(--ghost); }
 
+/* ---------- 伤害飘字：命中点投影，两种模式共用 ---------- */
+#dmgNums { position: fixed; inset: 0; pointer-events: none; z-index: 6; overflow: hidden; }
+.dn {
+  position: absolute; left: 0; top: 0;
+  font: 800 19px/1 ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #f2f6fa;
+  -webkit-text-stroke: .6px rgba(0, 0, 0, .85);
+  text-shadow: 0 2px 3px rgba(0, 0, 0, .55);
+  letter-spacing: .5px;
+  white-space: nowrap;
+  will-change: transform, opacity;
+}
+.dn.head, .dn.slay { color: #ffd25a; font-size: 22px; }
+.dn.kill { color: #ff6a5a; font-size: 24px; }
+.dn.legs { color: #9fb4c6; }
+.dn.infect { color: #7ee36a; font-size: 21px; }
+
 @media (pointer: coarse) {
   #skill { width: 92px; bottom: 78px; transform: scale(.86); transform-origin: right bottom; }
   #dmgdir { width: 150px; height: 150px; margin: -75px 0 0 -75px; }

@@ -90,23 +90,39 @@ export function buildPyramid(scene: THREE.Scene, world: World): Pyramid {
     solid(x, 9, z, w * .98, 1.2, d * .98, 'dark');
   }
 
-  // ---------- 中央金字塔：五级台地 + 四面台阶 + 顶部石棺 ----------
-  const tiers = 5, base = 34, th = 2.4;
-  for (let i = 0; i < tiers; i++) {
-    const s = base - i * 5.2;
-    solid(0, i * th, 0, s, th, s, 'stone');
-  }
+  // ---------- 中央金字塔：五级台地 + 南北楼梯井 + 顶部石棺 ----------
+  // 台地在南北两侧各留一条 5.6m 宽、11m 深的楼梯井，台阶铺在井里。
+  // （旧版台地是整块实心，台阶完全埋在实体内部：人走不上去，nav 也连不通，
+  //   幽灵只会在台地脚原地撞墙。）顶层保持实心，才有能走的平台。
+  const tiers = 4, base = 34, th = 1.75, shrink = 7.5;
+  const CHW = 2.8;
   const topY = tiers * th;
-  // 南北两面台阶（0.24m 一级，靠 step-up 直接走上去）
+  const SZ0 = base / 2 - 1, SZ1 = (base - (tiers - 1) * shrink) / 2 + .45;
+  for (let i = 0; i < tiers; i++) {
+    const s = base - i * shrink, h = s / 2, y = i * th;
+    if (i === tiers - 1) { solid(0, y, 0, s, th, s, 'stone'); continue; }
+    const side = h - CHW;
+    solid(-(CHW + side / 2), y, 0, side, th, s, 'stone');
+    solid(CHW + side / 2, y, 0, side, th, s, 'stone');
+    // 楼梯井以内必须填实：芯子空着的话 nav 会把地面判到最底层，
+    // 顶层平台就成了“悬在空中的另一张图”，path() 永远返回 null。
+    solid(0, y, 0, CHW * 2, th, Math.min(SZ1, h) * 2, 'stone');
+  }
+  // 南北两面台阶（0.24m 一级，靠 step-up 直接走上去）。
+  // 每一级都是从地面起的实心梯体：如果只铺 0.26m 厚的板，板下是空的，
+  // nav 会把楼梯格的地面判成 0，真正可站的板面反而选不中，寻路全线失败。
+  // 层高不是随便定的：梯脚 z=16 → 梯顶顶到顶层平台边缘，
+  // 每 0.75m 网格只升高约 0.5m，nav 才判得了可站、move() 的 0.5m 台阶也爬得动。
   for (const dir of [1, -1]) {
     for (let y = 0; y < topY; y += 0.24) {
       const t = y / topY;
-      const z = dir * (base / 2 - 1 - t * (base / 2 - 6.2));
-      solid(0, y, z, 5.2, 0.26, 0.9, 'dark', true);
+      const z = dir * (SZ0 - t * (SZ0 - SZ1));
+      solid(0, 0, z, 5.2, y + .26, .9, 'dark', true);
     }
   }
-  // 顶部围栏 + 石棺
-  for (const [x, z, w, d] of [[0, -5.4, 11, .5], [0, 5.4, 11, .5], [-5.4, 0, .5, 11], [5.4, 0, .5, 11]] as const) solid(x, topY, z, w, .95, d, 'stone');
+  // 顶部围栏（楼梯口留缺口）+ 石棺
+  for (const [x, z, w, d] of [[-5.4, 0, .5, 11], [5.4, 0, .5, 11]] as const) solid(x, topY, z, w, .95, d, 'stone');
+  for (const dir of [1, -1]) for (const off of [-4.15, 4.15]) solid(off, topY, dir * 5.4, 2.7, .95, .5, 'stone');
   solid(0, topY, 0, 2.6, 1.3, 4.6, 'dark');
   group.userData.roofY = topY;
 
@@ -133,10 +149,10 @@ export function buildPyramid(scene: THREE.Scene, world: World): Pyramid {
   for (let z = -20; z <= 20; z += 4) solid(EX, EY + .4, z, 8, 1.1, .4, 'dark');
   solid(EX - 5.4, 0, 0, 1.2, EY + .4, 42, 'stone');
   for (let z = -18; z <= 18; z += 6) solid(EX + 3.4, 0, z, 1.2, EY + 2.2, 1.2, 'stone');
-  // 上下回廊的坡道（做成台阶）
+  // 上下回廊的坡道（做成实心台阶，理由同上）
   for (let y = 0; y < EY; y += 0.28) {
     const t = y / EY;
-    solid(EX - 2, y, 22 - t * 8, 5, .3, 1.1, 'dark');
+    solid(EX - 2, 0, 22 - t * 8, 5, y + .3, 1.1, 'dark');
   }
 
   // ---------- 西侧窄巷 + 集装箱 ----------

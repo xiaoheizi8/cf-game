@@ -620,6 +620,38 @@ const T_INJECT = () => {
   ok('P 感染在推进（人类减少或幽灵受伤）', ai.hum1 < ai.hum0 || ai.ghostDmg >= 0, JSON.stringify({ hum0: ai.hum0, hum1: ai.hum1, gho: ai.gho1 }));
   void ai.camped;
 
+  // P2 “人机僵尸卡住不动”永久回归：楼梯双向连通 + 有目标时持续机动 + 不嵌在几何体里
+  const mob = await p.evaluate(() => {
+    const m = window.__g.game, nav = m.nav, w = m.world;
+    const stair = nav.path(0, -16.5, 0, 3) || [];      // 梯脚 → 顶层平台
+    const down = nav.path(0, 3, 0, -16.5) || [];       // 反向
+    const samples = [];
+    const embed = new Map();
+    let embedMax = 0;
+    for (let i = 0; i < 60 * 30; i++) {
+      m.update(1 / 60);
+      if (i % 10 !== 0) continue;
+      for (const a of m.actors) {
+        if (a.isLocal || !a.alive) continue;
+        if (a.target && a.target.alive && a.target !== a) samples.push(a.moveAvg);
+        const inSolid = w.blocked(a.pos.x, a.pos.y + .9, a.pos.z, .02, .05, -1e9);
+        const v = inSolid ? (embed.get(a.id) || 0) + 1 / 6 : 0;
+        embed.set(a.id, v);
+        if (v > embedMax) embedMax = v;
+      }
+    }
+    samples.sort((x, y) => x - y);
+    return {
+      stairLen: stair.length, downLen: down.length, n: samples.length,
+      med: samples.length ? +samples[samples.length >> 1].toFixed(2) : 0,
+      p10: samples.length ? +samples[Math.floor(samples.length * .1)].toFixed(2) : 0,
+      embedMax: +embedMax.toFixed(1)
+    };
+  });
+  ok('P2 金字塔楼梯双向可寻路（path 不再返回 null）', mob.stairLen > 3 && mob.downLen > 3, JSON.stringify([mob.stairLen, mob.downLen]));
+  ok('P2 AI 有目标时持续机动（中位真实速度 ≥2m/s）', mob.n > 100 && mob.med >= 2, JSON.stringify([mob.n, mob.med, mob.p10]));
+  ok('P2 没有 AI 长时间嵌在几何体里', mob.embedMax < 1.5, 'embedMax=' + mob.embedMax + 's');
+
   // Q 结算：人类胜利
   const endH = await p.evaluate(() => {
     const m = window.__g.game;
@@ -1226,14 +1258,83 @@ const T_INJECT = () => {
     const p = new V(m.local.pos.x, m.local.pos.y + 1, m.local.pos.z);
     for (const x of m.tracers) m.engine.scene.remove(x.line);
     for (const x of m.parts) m.engine.scene.remove(x.mesh);
-    m.tracers.length = 0; m.parts.length = 0;
+    for (const x of m.slashes) m.engine.scene.remove(x.mesh);
+    m.tracers.length = 0; m.parts.length = 0; m.slashes.length = 0;
     m.tracer(p, new V(p.x + 10, p.y, p.z), .8);
     m.puff(p, 0xffffff, 1);
     m.burstFx(p, 0xffffff, 1);
-    m.swing(m.local);
-    return { tr: +m.tracers[0].ttl.toFixed(3), kinds: m.parts.map(x => x.kind + ':' + x.max) };
+    m.swing(m.local, false);
+    const g0 = m.slashes[0] && m.slashes[0].mesh.geometry;
+    m.swing(m.local, false);           // 同类挥击必须复用同一份几何
+    const g1 = m.slashes[1] && m.slashes[1].mesh.geometry;
+    m.swing(m.local, true);            // 刺击是另一种几何，但同样来自缓存
+    const g2 = m.slashes[2] && m.slashes[2].mesh.geometry;
+    return {
+      tr: +m.tracers[0].ttl.toFixed(3), kinds: m.parts.map(x => x.kind + ':' + x.max),
+      slash: m.slashes.map(s => ({ ttl: s.max, geo: s.mesh.geometry.type })),
+      shared: g0 === g1, stabDistinct: g2 !== g0, geoCount: m.slashes.length
+    };
   });
-  ok('U 特效时长整体放缓（曳光/血雾/爆散/挥击）', pace.tr === .085 && pace.kinds.includes('puff:0.24') && pace.kinds.includes('burst:0.62') && pace.kinds.includes('swing:0.24'), JSON.stringify(pace));
+  ok('U 特效时长整体放缓（曳光/血雾/爆散）',
+    pace.tr === .085 && pace.kinds.includes('puff:0.24') && pace.kinds.includes('burst:0.62'), JSON.stringify(pace));
+  ok('U 挥击弧光存在且几何按类型共享（不再每次新建）',
+    pace.geoCount === 3 && pace.slash.every(s => s.ttl === .24) && pace.shared && pace.stabDistinct,
+    JSON.stringify([pace.slash, pace.shared, pace.stabDistinct]));
+
+  // ---- 伤害飘字：本地玩家命中才出数字，两种模式共用 hud 通道 ----
+  const dmg = await bt.evaluate(() => {
+    const m = window.__g.game;
+    const t = m.actors.find(a => a.alive && a !== m.local);
+    m.dmgNums.length = 0;
+    m.hud.dmgClear();
+    const hp0 = t.hp;
+    m.damage(t, 47, m.local, m.local.gun.def, 'head');
+    m.updateFx(.05);
+    const nodes = [...document.querySelectorAll('#dmgNums .dn')];
+    return {
+      dropped: hp0 - t.hp, nums: m.dmgNums.length, kind: m.dmgNums[0] && m.dmgNums[0].kind,
+      text: m.dmgNums[0] && m.dmgNums[0].text,
+      dom: nodes.length, shown: nodes.filter(n => n.style.opacity !== '0').length,
+      cls: nodes.length ? nodes[0].className : ''
+    };
+  });
+  ok('U 命中产生伤害飘字（爆头金色、走 hud 池化节点）',
+    dmg.dropped === 47 && dmg.nums === 1 && dmg.kind === 'head' && dmg.text === '47' &&
+    dmg.shown >= 1 && /dn head/.test(dmg.cls), JSON.stringify(dmg));
+
+  // ---- 第一人称枪模：换弹/切枪时真的在动，不是钉死的方块 ----
+  const vmt = await bt.evaluate(async () => {
+    const m = window.__g.game, v = m.vm;
+    // 相机/枪模只在本地玩家活着的第一人称分支里推进，先把状态摆正
+    m.local.alive = true; m.local.hp = 100; m.local.faction = 'human'; m.local.setFx('human');
+    m.local.load(['m4a1', 'deagle', 'knife', 'he']);
+    m.local.slot = 0;
+    m.pickViewModel(true);
+    m.updateCamera(1 / 60);
+    const snap = () => ({ x: +v.holder.position.x.toFixed(4), y: +v.holder.position.y.toFixed(4), z: +v.holder.position.z.toFixed(4), rx: +v.holder.rotation.x.toFixed(4) });
+    m.local.gun.mag = 1; m.local.gun.reserve = 60;
+    for (let i = 0; i < 40; i++) m.updateCamera(1 / 60);
+    const idle = snap();
+    m.reload(m.local);
+    for (let i = 0; i < 40; i++) m.updateCamera(1 / 60);
+    const mid = snap();
+    v.fire();
+    for (let i = 0; i < 3; i++) m.updateCamera(1 / 60);
+    const kick = snap();
+    const before = v.id;
+    m.switchTo(m.local, 2);
+    for (let i = 0; i < 6; i++) m.updateCamera(1 / 60);
+    return {
+      idle, mid, kick, before, after: v.id,
+      spring: [+v.kick.toFixed(4), +v.kickRot.toFixed(4)],
+      moved: Math.abs(mid.rx - idle.rx) > .05 || Math.abs(mid.y - idle.y) > .02,
+      kicked: Math.abs(kick.z - mid.z) > .005 || Math.abs(kick.rx - mid.rx) > .005,
+      drew: v.drawT < 1
+    };
+  });
+  ok('U 开火时枪模被后坐弹簧顶开', vmt.kicked, JSON.stringify([vmt.mid, vmt.kick]));
+  ok('U 换弹时枪模翻转/位移（不是静止方块）', vmt.moved, JSON.stringify([vmt.idle, vmt.mid]));
+  ok('U 切枪换模型并重放上膛动作', vmt.before !== vmt.after && vmt.drew, JSON.stringify([vmt.before, vmt.after, vmt.drew]));
 
   // ---- 猎手觉醒演出 ----
   const wake = await bt.evaluate(() => {

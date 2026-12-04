@@ -73,10 +73,13 @@ export class World {
   }
 
   /** 圆柱（半径 r，高 h，脚点 pos.y）是否与盒相交 */
-  private hits(pos: THREE.Vector3, r: number, h: number, ignore: ABox | null) {
+  private hits(pos: THREE.Vector3, r: number, h: number, ignore: ABox | null, ignoreBelow = -1e9) {
     const x0 = pos.x - r, x1 = pos.x + r, z0 = pos.z - r, z1 = pos.z + r, y0 = pos.y, y1 = pos.y + h;
     for (const b of this.boxes) {
       if (b === ignore) continue;
+      // 顶面低于 ignoreBelow 的是“踩得上去的矮台阶”，站立净空检查里当空气，
+      // 否则楼梯永远会被上一级踢面判成不可站。
+      if (b.max.y <= ignoreBelow) continue;
       if (b.max.x > x0 && b.min.x < x1 && b.max.z > z0 && b.min.z < z1 && b.max.y > y0 && b.min.y < y1) return b;
     }
     return null;
@@ -146,8 +149,8 @@ export class World {
   }
 
   /** 某点是否被实体覆盖（出生点校验） */
-  blocked(x: number, y: number, z: number, r = 0.4, h = 1.7) {
-    return !!this.hits(new THREE.Vector3(x, y, z), r, h, null);
+  blocked(x: number, y: number, z: number, r = 0.4, h = 1.7, ignoreBelow = -1e9) {
+    return !!this.hits(new THREE.Vector3(x, y, z), r, h, null, ignoreBelow);
   }
 
   groundY(x: number, z: number, fromY: number, r = 0.3) {

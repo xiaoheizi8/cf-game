@@ -52,14 +52,18 @@ export function buildShip(scene: THREE.Scene, world: World): GameMap {
     (buckets[mat] ||= []).push(g);
     if (collide) world.box(x, y + h / 2, z, w, h, d, mat);
   };
-  /** 从 y0 爬到 y1 的台阶（0.3m 一级，可直接走上去） */
+  /**
+   * 从 y0 爬到 y1 的台阶（0.3m 一级，可直接走上去）。
+   * 每级都是从下层面起实心到本级踏面：只铺薄板的话板下是空的，
+   * nav 会把台阶格地面判成下层高度，真正可站的踏面选不中，寻路直接失败。
+   */
   const stairs = (x: number, z0: number, z1: number, y0: number, y1: number, w = 3.2, mat: keyof typeof mats = 'dark') => {
     const rise = .3;
     const n = Math.max(1, Math.ceil((y1 - y0) / rise));
     for (let i = 0; i < n; i++) {
       const y = y0 + (i + 1) * rise;
       const z = z0 + (z1 - z0) * ((i + 1) / n);
-      solid(x, y - rise, z, w, rise, Math.abs(z1 - z0) / n + .2, mat);
+      solid(x, y0, z, w, y - y0, Math.abs(z1 - z0) / n + .2, mat);
     }
   };
   const stepsX = (z: number, x0: number, x1: number, y0: number, y1: number, d = 3.2, mat: keyof typeof mats = 'dark') => {
@@ -68,7 +72,7 @@ export function buildShip(scene: THREE.Scene, world: World): GameMap {
     for (let i = 0; i < n; i++) {
       const y = y0 + (i + 1) * rise;
       const x = x0 + (x1 - x0) * ((i + 1) / n);
-      solid(x, y - rise, z, Math.abs(x1 - x0) / n + .2, rise, d, mat);
+      solid(x, y0, z, Math.abs(x1 - x0) / n + .2, y - y0, d, mat);
     }
   };
 
