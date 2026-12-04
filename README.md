@@ -47,11 +47,15 @@ npm run preview
 | 开镜 | 右键按住 | 「镜」 |
 | 人称 | V（第一 / 越肩第三人称） | 「视」 |
 | 静步 / 幽灵冲刺 | Shift | 「冲」 |
+| 全屏 | **F**（或大厅/暂停里的 ⛶ 按钮、F11） | 「全」 |
 | 补给箱 / 手雷 | E（按住开启）/ G | 「箱」/「雷」 |
 | 计分板 / 暂停 | Tab / Esc | 「≡」 |
 
 手机端点开始会尽力请求横屏 + 全屏：Android Chrome 能真的锁方向，**iOS Safari 不开放该 API**，
 所以留了竖屏提示条，这是能力边界不是 bug。
+
+全屏状态是双向同步的：按浏览器的 Esc / 系统手势退出全屏，按钮文案和高亮会自己跟着变；
+注意浏览器规则——对局里按 Esc 会**同时**退出全屏并暂停。
 
 ## 武器（17 把）
 
@@ -64,14 +68,14 @@ M4A1 · AK47 · SCAR-L · MP5 · P90 · AWM · 巴雷特-毁灭 · AA-12 · M134
 ## 目录
 
 ```
-src/core/      engine.ts（渲染循环、canvasTex/noiseFill 程序化贴图、WebAudio 音效）、input.ts（键鼠 + 触屏）
+src/core/      engine.ts（渲染循环、canvasTex/noiseFill 程序化贴图、WebAudio 音效）、input.ts（键鼠 + 触屏）、fullscreen.ts（全屏 API 收口）
 src/world/     collide.ts（自研 AABB：box / raycast / move / groundY）、pyramid.ts、ship.ts
 src/game/      game.ts（回合状态机、AI、命中结算）、actor.ts、weapons.ts、nav.ts（1.5m 网格 BFS）、hud.ts
 src/main.ts    大厅 / 载入 / 暂停 / 结算 UI 装配
 src/ui.css     全部界面样式，含手机端横屏适配
 index.html     大厅与 HUD 结构（无外链资源）
 public/cf.html 经典单文件版
-tools/         check.mjs（17 项静态检查）、play.mjs（105 项 Playwright 对局自动化）
+tools/         check.mjs（17 项静态检查）、play.mjs（108 项 Playwright 对局自动化）
 ```
 
 ## 几个实现要点
@@ -86,7 +90,7 @@ tools/         check.mjs（17 项静态检查）、play.mjs（105 项 Playwright
 
 ```bash
 node tools/check.mjs    # 17/17：UI 结构、响应式、开始按钮在视口内等
-node tools/play.mjs     # 105/105：感染/命中/补给/猎手/TDM 比分·重生·结算/AI 寻路与开火/手机触控
+node tools/play.mjs     # 108/108：感染/命中/补给/猎手/TDM 比分·重生·结算/AI 寻路与开火/手机触控/全屏
 ```
 
 `play.mjs` 用本机 Chrome（`channel: 'chrome'`）+ SwiftShader，跑一遍约 3 分钟。

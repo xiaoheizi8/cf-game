@@ -427,6 +427,19 @@ html, body {
 
 .go:hover { filter: brightness(1.08); }
 .go.sec { background: rgba(255, 255, 255, .08); color: var(--ink); border: 1px solid var(--line); letter-spacing: 3px; font-weight: 400; }
+
+/* 全屏入口：比「开始」低一级，状态用高亮表达 */
+.fsBtn {
+  margin-top: 8px;
+  padding: 9px 12px;
+  font-size: 13px;
+  letter-spacing: 2px;
+  font-weight: 400;
+  opacity: .92;
+}
+
+.fsBtn.on { border-color: var(--gold); color: var(--gold2); background: rgba(240, 168, 40, .14); }
+.fsBtn.dim { opacity: .5; }
 .note { margin-top: 10px; font-size: 11px; color: var(--dim); }
 
 .loadBox, .endBox, .pauseBox {
@@ -566,6 +579,7 @@ body.touch .pcOnly { display: none !important; }
 #touch .tb-view { right: calc(var(--saR) + 24vmin); }
 #touch .tb-menu { right: calc(var(--saR) + 12vmin); }
 #touch .tb-box { top: calc(var(--saT) + 25vmin); right: calc(var(--saR) + 50vmin); }
+#touch .tb-fs { top: calc(var(--saT) + 25vmin); right: calc(var(--saR) + 62vmin); }
 
 /* ---------- 反馈特效 ---------- */
 #hitm {

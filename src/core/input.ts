@@ -7,6 +7,7 @@ export interface InputHost {
   pause(): void;
   toggleView(): void;
   useSupply(): void;
+  toggleFullscreen(): void;
 }
 
 const BTN: [string, string, string, string][] = [
@@ -23,6 +24,7 @@ const BTN: [string, string, string, string][] = [
   ['box', '箱', '补给', 'tb-util tb-box mini'],
   ['board', '榜', '按住', 'tb-util tb-board mini'],
   ['view', '视', '越肩', 'tb-util tb-view mini'],
+  ['fs', '全', '全屏', 'tb-util tb-fs mini'],
   ['menu', '≡', '暂停', 'tb-util tb-menu mini']
 ];
 
@@ -131,6 +133,9 @@ export class Input {
       case 'view':
         if (down) this.g.toggleView();
         break;
+      case 'fs':
+        if (down) this.g.toggleFullscreen();
+        break;
       case 'menu':
         if (down && this.g.playing && !this.g.paused) this.g.pause();
         break;
@@ -148,6 +153,15 @@ export class Input {
     if (v) v.classList.toggle('on', this.g.opts.view === 1);
   }
 
+  /** 全屏按钮高亮：由 fullscreenchange 驱动，浏览器自己退出也能同步 */
+  syncFullscreen(on: boolean) {
+    const b = this.btns.get('fs');
+    if (b) {
+      b.classList.toggle('on', on);
+      b.title = on ? '退出全屏' : '全屏';
+    }
+  }
+
   syncAmmo(_unused?: never) {}
 
   private bindKeyboard() {
@@ -158,6 +172,7 @@ export class Input {
       this.keys.add(c);
       this.pressed.add(c);
       if (c === 'Escape' && this.g.playing && !this.g.paused) this.g.pause();
+      if (c === 'KeyF') this.g.toggleFullscreen();
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => this.releaseAll());

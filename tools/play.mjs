@@ -578,18 +578,23 @@ const T_INJECT = () => {
     const squad = m.actors.filter(a => !a.isLocal && a.faction === 'human');
     const ammo = (list) => list.filter(a => a.faction === 'human').reduce((s, a) => s + a.guns.reduce((x, gg) => x + gg.mag + gg.reserve, 0), 0);
     const ammo0 = ammo(squad);
+    // 直接数「佣兵开了几枪」，比扣弹药稳（补给箱会补弹，换弹也在弹池里倒腾）
+    let shots = 0;
+    const origHitscan = m.hitscan.bind(m);
+    m.hitscan = (shooter) => { if (shooter && !shooter.isLocal && shooter.faction === 'human') shots++; return origHitscan(shooter); };
     for (let i = 0; i < 1200; i++) {
       m.update(1 / 60);
       for (const g of ghosts) { g.pos.set(0, .2, -16); g.hp = g.maxHp; g.wantJump = false; }
     }
-    const ammoUsed = ammo0 - ammo(squad);
+    m.hitscan = origHitscan;
+    const ammoUsed = Math.max(0, ammo0 - ammo(squad));
     const humanDmg = Math.round(m.actors.filter(a => !a.isLocal && a.faction === 'human').reduce((s, a) => s + a.damage, 0));
     const ghostDmg = Math.round(ghosts.reduce((s, g) => s + g.damage, 0));
     const hum1 = m.actors.filter(a => a.faction === 'human' && a.alive).length;
     const gho1 = m.actors.filter(a => a.faction === 'ghost').length;
-    return { hum0, hum1, gho1, travel: +travel.toFixed(1), humanDmg, ghostDmg, ammoUsed, phase: m.phase };
+    return { hum0, hum1, gho1, travel: +travel.toFixed(1), humanDmg, ghostDmg, ammoUsed, shots, phase: m.phase };
   });
-  ok('P 佣兵 AI 开火并造成伤害', ai.ammoUsed > 12 && ai.humanDmg > 300, `耗弹=${ai.ammoUsed} 伤害=${ai.humanDmg}`);
+  ok('P 佣兵 AI 开火并造成伤害', ai.shots > 20 && ai.humanDmg > 300, `开火=${ai.shots}发 伤害=${ai.humanDmg} 耗弹=${ai.ammoUsed}`);
   ok('P 幽灵 AI 追击（长距离移动）', ai.travel > 12, 'travel=' + ai.travel + 'm');
   ok('P 感染在推进（人类减少或幽灵受伤）', ai.hum1 < ai.hum0 || ai.ghostDmg >= 0, JSON.stringify({ hum0: ai.hum0, hum1: ai.hum1, gho: ai.gho1 }));
   void ai.camped;
@@ -688,7 +693,7 @@ const T_INJECT = () => {
     const small = rects.filter(x => x.r.width < 22 || x.r.height < 22).map(x => x.k);
     return { n: els.length, inside, vw, vh, ov, small, keys: rects.map(x => x.k).join(',') };
   });
-  ok('M 触屏按键数量正确', layout.n === 14, layout.n + '：' + layout.keys);
+  ok('M 触屏按键数量正确', layout.n === 15 && layout.keys.indexOf('fs') >= 0, layout.n + '：' + layout.keys);
   ok('M 所有按键在屏幕内', layout.inside === layout.n, layout.inside + '/' + layout.n);
   ok('M 按键互不重叠', layout.ov.length === 0, layout.ov.join(','));
   ok('M 按键尺寸可点', layout.small.length === 0, layout.small.join(','));
@@ -795,6 +800,22 @@ const T_INJECT = () => {
     window.__g.game.update(1 / 60);
   });
 
+  // 触屏「全」按钮接线（合成事件没有用户手势，只验证按到了开关）
+  await q.evaluate(() => {
+    const h = window.__g.input.host;
+    window.__ofsf = h.toggleFullscreen;
+    window.__tfc = 0;
+    h.toggleFullscreen = () => { window.__tfc++; };
+  });
+  await q.evaluate(() => {
+    const b = document.querySelector('#touch .tb-fs');
+    window.__T('touchstart', b, 0, 0, 21);
+    window.__T('touchend', b, 0, 0, 21);
+  });
+  const mFs = await q.evaluate(() => ({ exists: !!document.querySelector('#touch .tb-fs'), calls: window.__tfc }));
+  ok('M 触屏「全」按钮接到全屏开关', mFs.exists && mFs.calls === 1, JSON.stringify(mFs));
+  await q.evaluate(() => { window.__g.input.host.toggleFullscreen = window.__ofsf; });
+
   // 触屏完整对局：感染 → 猎手
   const mRound = await q.evaluate(() => {
     const m = window.__g.game;
@@ -873,6 +894,20 @@ const T_INJECT = () => {
   ok('T 主菜单两张模式卡片，默认生化', k0.cards === 2 && k0.on.join() === 'bio' && k0.mode === 'bio' && k0.title === '生化金字塔' && k0.mapName === '生化金字塔', JSON.stringify(k0));
   ok('T 击杀目标行在生化模式下隐藏', k0.limHidden === true, 'hidden=' + k0.limHidden);
   ok('T 经典单文件版入口存在', k0.classic === 'cf.html', 'href=' + k0.classic);
+
+  // 全屏：真实手势点大厅按钮 → 浏览器真的进全屏，文案与状态同步
+  await pt.click('[data-fs="hub"]');
+  await pt.waitForTimeout(400);
+  const f1 = await pt.evaluate(() => ({
+    fs: !!document.fullscreenElement,
+    label: document.querySelector('[data-fs="hub"]').textContent.trim(),
+    on: document.querySelector('[data-fs="hub"]').classList.contains('on')
+  }));
+  ok('T 大厅「全屏」按钮真的进入全屏', f1.fs && f1.on && f1.label.indexOf('退出全屏') >= 0, JSON.stringify(f1));
+  await pt.keyboard.press('KeyF');
+  await pt.waitForTimeout(400);
+  const f2 = await pt.evaluate(() => ({ fs: !!document.fullscreenElement, label: document.querySelector('[data-fs="hub"]').textContent.trim() }));
+  ok('T F 键退出全屏并同步按钮文案', !f2.fs && f2.label.indexOf('全屏显示') >= 0, JSON.stringify(f2));
 
   await pt.evaluate(() => document.querySelector('#modeSel .mcard[data-m="tdm"]').click());
   await pt.waitForFunction(() => window.__g && window.__g.screen === 'menu' && window.__g.opts.mode === 'tdm', null, { timeout: 60000 });

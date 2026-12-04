@@ -8,6 +8,7 @@ import { Hud } from './game/hud';
 import { Game, type GameCfg, type Mode } from './game/game';
 import { Audio } from './core/audio';
 import { Input } from './core/input';
+import { fsSupported, isFullscreen, setFullscreen, toggleFullscreen, onFsChange } from './core/fullscreen';
 
 export interface Opts {
   /** bio=生化模式（生化金字塔），tdm=团队竞技（运输船） */
@@ -167,6 +168,11 @@ class App {
     document.getElementById('btnQuit')!.addEventListener('click', () => this.quit());
     document.getElementById('btnAgain')!.addEventListener('click', () => this.startMatch());
     document.getElementById('btnMenu')!.addEventListener('click', () => this.quit());
+    // 全屏：大厅 + 暂停各一个按钮，F11 之外给显式入口；浏览器自己退出也能同步状态
+    document.querySelectorAll<HTMLElement>('[data-fs]').forEach(b =>
+      b.addEventListener('click', () => this.toggleFullscreen()));
+    onFsChange(() => this.syncFs());
+    this.syncFs();
   }
 
   onOption(k: keyof Opts) {
@@ -262,15 +268,43 @@ class App {
    *  iOS Safari 不开放 lock，失败后仍由 #rotate 竖屏提示兜底。 */
   async tryLandscape() {
     if (!this.input?.isTouch) return;
-    const de = document.documentElement as HTMLElement & { requestFullscreen?: (o?: { navigationUI?: string }) => Promise<void> };
-    try {
-      if (!document.fullscreenElement && de.requestFullscreen) await de.requestFullscreen({ navigationUI: 'hide' });
-    } catch { /* 不允许全屏就继续走提示兜底 */ }
+    if (fsSupported()) await setFullscreen(true);
     const so = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
     try {
       if (so && so.lock) await so.lock('landscape');
     } catch { /* iOS 等平台不支持 */ }
     this.input.refresh();
+    this.syncFs();
+  }
+
+  /** 全屏开关：大厅按钮 / 暂停按钮 / 手机「全」键 / 键盘 F 都走这里 */
+  toggleFullscreen() {
+    if (!fsSupported()) {
+      this.fsUnsupported();
+      return;
+    }
+    void toggleFullscreen().then(on => {
+      this.syncFs(on);
+      this.hud?.hint(on ? '已全屏 · 按 F 或点「全」退出（Esc 会同时退出全屏并暂停）' : '已退出全屏', 3000);
+    });
+  }
+
+  /** 状态回写：浏览器自己退出全屏（按 Esc）时也会被 fullscreenchange 抓到 */
+  syncFs(on = isFullscreen()) {
+    const off = coarse ? '⛶  全屏显示' : '⛶  全屏显示（按 F）';
+    document.querySelectorAll<HTMLElement>('[data-fs]').forEach(b => {
+      b.classList.toggle('on', on);
+      b.textContent = on ? '⛶  退出全屏' : (b.dataset.fs === 'hub' ? off : '⛶  全屏显示');
+    });
+    this.input?.syncFullscreen(on);
+    this.input?.refresh();
+  }
+
+  private fsUnsupported() {
+    const tips = document.querySelectorAll<HTMLElement>('[data-fs]');
+    tips.forEach(b => { b.textContent = '此浏览器不支持全屏'; b.classList.add('dim'); });
+    this.hud?.hint('此浏览器不开放全屏（iOS Safari 请用系统旋转或「添加到主屏幕」）', 3600);
+    setTimeout(() => this.syncFs(), 2600);
   }
 
   pause() {

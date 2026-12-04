@@ -65,7 +65,7 @@
           <div><kbd>W A S D</kbd> 移动 <kbd>Shift</kbd> 静步 <kbd>Ctrl</kbd> 蹲下</div>
           <div><kbd>鼠标左键</kbd> 射击 <kbd>R</kbd> 换弹 <kbd>1-4</kbd> 切换武器</div>
           <div><kbd>空格</kbd> 跳跃 <kbd>V</kbd> 第一/第三人称 <kbd>Tab</kbd> 计分板</div>
-          <div><kbd>Esc</kbd> 暂停 <kbd>E</kbd> 拾取补给箱</div>
+          <div><kbd>Esc</kbd> 暂停 <kbd>E</kbd> 拾取补给箱 <kbd>F</kbd> 全屏</div>
         </div>
         <div class="keys touchOnly hidden" id="keysTouch">
           <div>左半屏摇杆移动，右半屏拖动转视角</div>
@@ -132,8 +132,9 @@
           <div class="slider" data-k="vol"><input type="range" min="0" max="1" step="0.05"><span></span></div>
         </div>
         <button class="go" id="btnStart">开 始 游 戏</button>
-        <div class="note pcOnly">点击开始后鼠标将被锁定，按 Esc 暂停。画质切换会重新加载页面。</div>
-        <div class="note touchOnly">开始后左半屏出现摇杆，右半屏拖动转视角，右下「开火」，「≡」暂停。默认横屏：点开始会自动请求横屏全屏（iOS 不支持锁方向，请手动转屏）。</div>
+        <button class="go sec fsBtn" data-fs="hub" type="button">⛶  全屏显示（按 F）</button>
+        <div class="note pcOnly">点击开始后鼠标将被锁定，按 Esc 暂停、F 切换全屏。画质切换会重新加载页面。</div>
+        <div class="note touchOnly">开始后左半屏出现摇杆，右半屏拖动转视角，右下「开火」，「≡」暂停，「全」切全屏。默认横屏：点开始会自动请求横屏全屏（iOS 不支持锁方向，请手动转屏）。</div>
       </div>
     </div>
   </div>
@@ -154,7 +155,11 @@
       <div class="opt"><div class="lab">视角</div><div class="seg" data-k="view"><button data-v="0">第一人称<small>默认</small></button><button data-v="1">第三人称<small>越肩</small></button></div></div>
       <div class="opt"><div class="lab">视野 FOV</div><div class="slider" data-k="fov"><input type="range" min="65" max="100" step="1"><span></span></div></div>
       <div class="opt"><div class="lab">音量</div><div class="slider" data-k="vol"><input type="range" min="0" max="1" step="0.05"><span></span></div></div>
-      <button class="go" id="btnResume">继 续</button><button class="go sec" id="btnQuit" style="margin-top:10px">退回到主菜单</button>
+      <button class="go" id="btnResume">继 续</button>
+      <div class="row2" style="margin-top:10px">
+        <button class="go sec" id="btnQuit" style="margin-top:0">退回到主菜单</button>
+        <button class="go sec fsBtn" data-fs="pause" style="margin-top:0" type="button">⛶  全屏显示</button>
+      </div>
     </div>
   </div>
 
