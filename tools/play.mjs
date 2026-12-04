@@ -219,9 +219,12 @@ const T_INJECT = () => {
       if (!hit || hit.t > 14) break;
     }
     window.__dd = dd;
+    g.input.mouse.r = true;          // 开镜：把散布收到 .004，模拟玩家认真瞄
+    // 开镜现在要花时间（adsTime）：先让镜到位再开火。前两发若按旧的布尔语义
+    // 拿到腰射散布，20m 上半径 .34m，会打空或打腿 —— 真人也是按住右键等一下才打。
+    for (let i = 0; i < 26; i++) m.update(1 / 60);
     g.input.mouse.l = true;
     g.input.mouse.lp = true;
-    g.input.mouse.r = true;          // 开镜：把散布收到 .004，模拟玩家认真瞄
     let sawHit = false;
     for (let i = 0; i < 90; i++) {
       g.input.mouse.lp = false;
@@ -410,15 +413,17 @@ const T_INJECT = () => {
   const sup = await p.evaluate(() => {
     const m = window.__g.game;
     const res0 = m.local.guns.reduce((s, g) => s + g.reserve, 0);
-    const before = { wid: m.local.gun.def.id, guns: m.local.guns.map(g => g.def.id).join(','), armor: m.local.armor, res0 };
+    const before = { wid: m.local.gun.def.id, guns: m.local.guns.map(g => g.def.id).join(','), armor: m.local.armor, hp: Math.round(m.local.hp), res0 };
     m.spawnCrate({ x: m.local.pos.x + 1.5, y: m.local.pos.y, z: m.local.pos.z });
     m.supplyT = 30;
     window.__g.input.keys.add('KeyE');
     for (let i = 0; i < 220; i++) m.update(1 / 60);
     window.__g.input.keys.delete('KeyE');
     const res1 = m.local.guns.reduce((s, g) => s + g.reserve, 0);
-    const after = { wid: m.local.gun.def.id, guns: m.local.guns.map(g => g.def.id).join(','), armor: m.local.armor, res1, crates: m.crates.length };
-    return { before, after, changed: before.guns !== after.guns || before.armor !== after.armor || res1 > res0 };
+    const after = { wid: m.local.gun.def.id, guns: m.local.guns.map(g => g.def.id).join(','), armor: m.local.armor, hp: Math.round(m.local.hp), res1, crates: m.crates.length };
+    // hp 必须在观测项里：满甲时补给合法地转为生命回复，
+    // 不看 hp 就会把这条合法结果误判成「箱子白开」
+    return { before, after, changed: before.guns !== after.guns || before.armor !== after.armor || after.hp > before.hp || res1 > res0 };
   });
   ok('L 按住 E 可开启补给箱', sup.changed, JSON.stringify(sup));
   // 空箱回归：此前 roll 到「轻型护甲 +60」而护甲已满 100 时，Math.min 吃掉全部
@@ -431,6 +436,15 @@ const T_INJECT = () => {
     return { before, after: { armor: a.armor, hp: a.hp }, msg };
   });
   ok('L 满甲开补给不白开（转为生命回复）', armorFull.after.hp > armorFull.before.hp && /护甲已满/.test(armorFull.msg), JSON.stringify(armorFull));
+  // 第三态：满甲 + 满血（幽灵猎手常态）时回血也是空转，必须落到弹药上
+  const allFull = await p.evaluate(() => {
+    const m = window.__g.game, a = m.local;
+    a.armor = 100; a.hp = a.maxHp;
+    const res0 = a.guns.reduce((s, g) => s + g.reserve, 0);
+    const msg = m.grantArmor(a, 60);
+    return { res0, res1: a.guns.reduce((s, g) => s + g.reserve, 0), hp: a.hp, msg };
+  });
+  ok('L 满甲满血开补给转为弹药（补给箱不白开）', allFull.res1 > allFull.res0 && /弹药补给/.test(allFull.msg), JSON.stringify(allFull));
   const supBtn = await p.evaluate(() => {
     const m = window.__g.game;
     m.spawnCrate({ x: m.local.pos.x + 1, y: m.local.pos.y, z: m.local.pos.z });
@@ -1431,6 +1445,12 @@ const T_INJECT = () => {
   const dmg = await bt.evaluate(() => {
     const m = window.__g.game;
     const t = m.actors.find(a => a.alive && a !== m.local);
+    // 把目标挪到相机正前方 6m：飘字对「相机背后」是会跳过的（看不见的人不该有数字，
+    // 这是产品逻辑），但取到哪个活人取决于前面块的生死，不摆正就会随机 dom=0。
+    const f = m.local.pos.clone();        // forward(out) 要传出参：借一个 Vector3 实例
+    m.local.forward(f);
+    t.pos.set(m.local.pos.x + f.x * 6, m.local.pos.y + 1.2, m.local.pos.z + f.z * 6);
+    t.root.position.copy(t.pos);
     m.dmgNums.length = 0;
     m.hud.dmgClear();
     const hp0 = t.hp;
@@ -1745,7 +1765,10 @@ const T_INJECT = () => {
     const out = {
       map: m.map.name, mode: m.cfg.mode, teamMode: m.teamMode,
       startPhase: m.phase, brk0: +m.rnd.brk.toFixed(1), need: m.rnd.need,
-      hudPhase: m.view().phase, roundField: m.view().round ? m.view().round.no : null
+      hudPhase: m.view().phase, roundField: m.view().round ? m.view().round.no : null,
+      // 回合制把双方存活人数并进队名：敢不敢冲全靠这个信息
+      aliveInLabel: /剩 \d+/.test(m.view().humLabel) && /剩 \d+/.test(m.view().ghoLabel),
+      labels: m.view().humLabel + ' / ' + m.view().ghoLabel
     };
     // 准备期不许有伤害
     const g = m.actors.find(a => a.faction === 'ghost');
@@ -1777,12 +1800,87 @@ const T_INJECT = () => {
   ok('RD 回合歼灭用运输船且以准备期开局', rd.mode === 'rounds' && rd.map === '运输船' && rd.teamMode === true && rd.startPhase === 'prep' && rd.brk0 > 0, JSON.stringify({ mode: rd.mode, map: rd.map, ph: rd.startPhase, brk: rd.brk0 }));
   ok('RD HUD 报出回合数与「第 N 回合 · 准备」', rd.hudPhase === '第 1 回合 · 准备' && rd.roundField === 1, JSON.stringify({ p: rd.hudPhase, r: rd.roundField }));
   ok('RD 准备期不计伤害', rd.brkNoDamage === true, 'brkNoDamage=' + rd.brkNoDamage);
+  ok('RD 队伍名带双方存活人数（回合制决策信息）', rd.aliveInLabel === true && /保卫者 · 剩 \d+ \/ 潜伏者 · 剩 \d+/.test(rd.labels), 'labels=' + rd.labels);
   ok('RD 全灭判回合胜且比分记的是回合胜场', rd.wins1[0] === 1 && rd.scoreIsWins === true && rd.roundNo2 === 2 && rd.brkAgain === true, JSON.stringify({ w: rd.wins1, s: rd.scoreIsWins, n: rd.roundNo2 }));
   ok('RD 下一回合全员复活回到场上', rd.allBackAlive === true, 'alive=' + rd.allBackAlive);
   ok('RD 开打后 HUD 切到「进行中」', /进行中/.test(rd.hudPhaseLive), 'hud=' + rd.hudPhaseLive);
   ok('RD 抢满回合即结束对局并给出回合比分', rd.over.phase === 'over' && rd.over.winner === 'human' && rd.over.wins[0] >= rd.need && /回合比分/.test(rd.over.reason), JSON.stringify(rd.over));
   ok('RD 回合歼灭无脚本错误', errs.filter(e => e.startsWith('rounds')).length === 0, errs.filter(e => e.startsWith('rounds')).slice(0, 2).join(' | '));
 
+
+
+  // -------------------------------------------------- AD 属性拆分（后坐形状 / 开镜时间 / 恢复速率）
+  const c8 = await browser.newContext({ viewport: { width: 1180, height: 720 } });
+  await c8.addInitScript(() => {
+    try {
+      localStorage.setItem('cf_bio_opts', JSON.stringify({
+        mode: 'tdm', team: 'human', size: 6, diff: 'normal', round: 300, limit: 40,
+        quality: 'low', vol: 0, fov: 78, view: 0, sens: 1, tsens: 1.15
+      }));
+    } catch (e) { }
+  });
+  const pa = await c8.newPage();
+  pa.on('pageerror', e => errs.push('attr pageerror: ' + e.message));
+  await pa.goto(BASE, { waitUntil: 'load' });
+  await pa.waitForFunction(() => window.__g && window.__g.screen === 'menu', null, { timeout: 60000 });
+  await pa.evaluate(() => document.getElementById('btnStart').click());
+  await pa.waitForFunction(() => window.__g.game.playing, null, { timeout: 30000 });
+  const ad = await pa.evaluate(() => {
+    const m = window.__g.game, a = m.local;
+    const out = {};
+    // 1) 后坐形状：同一把枪连开 30 发，看水平/垂直累计量的比
+    const shape = (id) => {
+      a.slot = 0; a.guns[0] = new (a.gun.constructor)(id); a.gun = a.guns[0];
+      a.punchP = 0; a.punchY = 0; a.sway = 0; a.ads = false; a.adsT = 0;
+      a.gun.heat = 0; a.gun.next = 0;
+      let absY = 0, absP = 0;
+      for (let i = 0; i < 30; i++) {
+        const bP = a.punchP, bY = a.punchY;
+        m.tryFire(a);
+        absP += Math.abs(a.punchP - bP);
+        absY += Math.abs(a.punchY - bY);
+        a.punchP = 0; a.punchY = 0;         // 逐发增量，不累计弹簧回弹
+        a.gun.next = 0; a.gun.heat = 0;
+      }
+      return { vert: +(absP / 30).toFixed(5), horiz: +(absY / 30).toFixed(5) };
+    };
+    out.m4 = shape('m4a1');
+    out.ak = shape('ak47');
+    // 2) 开镜时间：0.1s 时重狙进度应明显低于步枪
+    const adsAt = (id, secs) => {
+      a.slot = 0; a.guns[0] = new (a.gun.constructor)(id); a.gun = a.guns[0];
+      a.ads = true; a.adsT = 0;
+      // 零愿望向量的 step：只为推进 adsT，不把角色挪走
+      const still = a.pos.clone().set(0, 0, 0);
+      for (let i = 0; i < Math.round(secs * 60); i++) a.step(1 / 60, still, m.world, false);
+      return +a.adsT.toFixed(3);
+    };
+    out.adsM4 = adsAt('m4a1', .1);
+    out.adsBarrett = adsAt('barrett', .1);
+    // 3) 端点一致性：完全开镜后的散布必须等于旧的布尔语义值（零回归）
+    a.slot = 0; a.guns[0] = new (a.gun.constructor)('m4a1'); a.gun = a.guns[0];
+    a.gun.heat = 0;
+    out.endpointSame = Math.abs(a.gun.cone(true, 0, false, 1) - a.gun.cone(true, 0, false)) < 1e-9
+      && Math.abs(a.gun.cone(false, 0, false, 0) - a.gun.cone(false, 0, false)) < 1e-9;
+    out.hipToAdsRatio = +(a.gun.cone(false, 0, false, 0) / a.gun.cone(true, 0, false, 1)).toFixed(1);
+    // 4) 恢复速率：重机枪的 heat 必须比冲锋枪掉得慢
+    const decay = (id, secs) => {
+      a.slot = 0; a.guns[0] = new (a.gun.constructor)(id); a.gun = a.guns[0];
+      a.gun.heat = 1;
+      for (let i = 0; i < Math.round(secs * 60); i++) m.updateFx(1 / 60);
+      return +a.gun.heat.toFixed(3);
+    };
+    out.recP90 = decay('p90', .5);
+    out.recM134 = decay('m134', .5);
+    a.ads = false; a.adsT = 0;
+    return out;
+  });
+  ok('AD 后坐按枪分成垂直上跳与水平漂移', ad.ak.horiz > ad.m4.horiz * 1.5 && ad.m4.horiz > 0, JSON.stringify({ m4: ad.m4, ak: ad.ak }));
+  ok('AD M4 弹道以垂直为主（形状可压）', ad.m4.vert > ad.m4.horiz * 2, JSON.stringify(ad.m4));
+  ok('AD 开镜需要时间且按枪不同（重狙慢半拍）', ad.adsM4 > .4 && ad.adsBarrett < ad.adsM4 * .6 && ad.adsBarrett > 0, JSON.stringify({ m4: ad.adsM4, barrett: ad.adsBarrett }));
+  ok('AD 完全开镜端点与旧布尔语义一致（零回归）', ad.endpointSame === true && ad.hipToAdsRatio >= 3, JSON.stringify({ same: ad.endpointSame, r: ad.hipToAdsRatio }));
+  ok('AD 散布恢复按枪不同（机枪收得慢）', ad.recM134 > ad.recP90 * 1.4, JSON.stringify({ p90: ad.recP90, m134: ad.recM134 }));
+  ok('AD 属性拆分无脚本错误', errs.filter(e => e.startsWith('attr')).length === 0, errs.filter(e => e.startsWith('attr')).slice(0, 2).join(' | '));
 
 
   console.log('------------------------------------------');

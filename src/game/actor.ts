@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { World } from '../world/collide';
-import { Gun, WEAPONS, type WDef } from './weapons';
+import { Gun, WEAPONS, wAds, type WDef } from './weapons';
 
 export type Fx = 'human' | 'hero' | 'ghost' | 'red' | 'mother' | 'merc';
 
@@ -87,6 +87,18 @@ export class Actor {
     if (this.parts) this.syncHeld();
   }
   ads = false;
+  /**
+   * 开镜进度 0~1。`ads` 只是「玩家按住了右键」这个意图，
+   * 真正对准要花时间 —— 之前 ADS 是布尔量，AWM 和手枪开镜一样快，
+   * 重量属性在瞄准这件事上等于没生效。
+   */
+  adsT = 0;
+  /**
+   * 水平后坐的持续漂移（随机游走，不是每发独立随机）。
+   * 这是「弹道模式可学习」的来源：AK 会往一边漂，压枪才有意义；
+   * 每发独立随机只会得到一团没有形状的噪声。
+   */
+  sway = 0;
   scoped = false;
   heroEnergy = 0;
   burst = 0;
@@ -266,6 +278,13 @@ export class Actor {
   /** 位移积分：愿望方向 + 重力 + 跳跃 */
   step(dt: number, wish: THREE.Vector3, world: World, jump: boolean) {
     const f = FX[this.fx];
+    // 开镜进度：线性逼近比指数平滑手感更干脆，收镜快于开镜
+    const adsRate = 1 / Math.max(.06, wAds(this.gun.def));
+    this.adsT = this.ads
+      ? Math.min(1, this.adsT + adsRate * dt)
+      : Math.max(0, this.adsT - adsRate * 2.4 * dt);
+    // 不打了漂移才归零，否则连点会累积成固定偏一侧（heat>0 = 刚开过火）
+    if (this.gun.heat <= 0) this.sway *= Math.max(0, 1 - dt * 2.2);
     const wm = this.spMul();
     const sp = f.speed * wm * (1 - this.slow) * (this.crouch ? .48 : 1);
     const acc = this.onGround ? 34 : 9;

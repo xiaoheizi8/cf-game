@@ -6,7 +6,7 @@ import { Nav } from './nav';
 import { Actor, FX, GLOW, SOLDIER, type Fx } from './actor';
 import { ViewModel } from './viewmodel';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Gun, WEAPONS, HUMAN_LOADOUT, SUPPLY_WEAPONS, type WDef } from './weapons';
+import { Gun, WEAPONS, HUMAN_LOADOUT, SUPPLY_WEAPONS, wv, wh, wRec, type WDef } from './weapons';
 import type { Hud, HudView, Row, SlotInfo } from './hud';
 import type { Audio } from '../core/audio';
 import type { Input } from '../core/input';
@@ -882,7 +882,11 @@ export class Game {
       // 后坐吃重量：3kg 基准处 ≈1（M4A1 不变），巴雷特 +20%，封顶 1.25
       const wr = Math.min(1.25, 1 + (g.def.weight - 3) * .02);
       const kick = g.def.recoil * (a.ads ? .55 : 1) * wr;
-      a.kick(kick * .8, (Math.random() - .5) * kick);
+      // 后坐拆成形状：垂直上跳 + 水平漂移。漂移用持续随机游走（sway），
+      // 不是每发独立随机 —— 后者只会得到一团没有形状的噪声，压枪无从学起。
+      // 1.0 / 1.6 的系数让 M4（v.84/h.16）垂直量与历史基本一致，但横向明显更稳。
+      a.sway = Math.max(-1, Math.min(1, a.sway * .8 + (Math.random() - .5) * .75));
+      a.kick(wv(g.def) * kick, wh(g.def) * kick * 1.6 * a.sway);
       if (a.isLocal) this.shake = Math.min(.5, this.shake + kick * 2.2);
       if (g.def.slow) a.slow = Math.max(a.slow, g.def.slow);
     }
@@ -933,7 +937,7 @@ export class Game {
     shooter.eye(this.tmp);
     const origin = this.tmp.clone();
     const base = shooter.forward(this.tmp2).clone();
-    const cone = shooter.isLocal ? g.cone(shooter.ads, shooter.speedNow, shooter.crouch) : this.botCone(shooter);
+    const cone = shooter.isLocal ? g.cone(shooter.ads, shooter.speedNow, shooter.crouch, shooter.adsT) : this.botCone(shooter);
     let anyHit = false, killed = false;
     for (let p = 0; p < d.pellets; p++) {
       const dir = base.clone();
@@ -1491,7 +1495,8 @@ export class Game {
         if ((a.regen as number) <= 0) a.hp = Math.min(a.maxHp, a.hp + a.maxHp * .008 * dt);
       }
       for (const gun of a.guns) if (gun.reloading && now >= gun.reloadEnd) this.finishReload(a);
-      a.gun.heat = Math.max(0, a.gun.heat - dt * .8);
+      // 散布恢复按枪（重机枪/狙击收得慢，冲锋枪最快）——之前所有枪同一个速率
+      a.gun.heat = Math.max(0, a.gun.heat - dt * wRec(a.gun.def));
     }
     // 形态选择窗口倒计时（用缩放后的 dt，与感染条同步）
     if (this.pendingConvert) {
@@ -1566,8 +1571,13 @@ export class Game {
     const before = a.armor || 0;
     a.armor = Math.min(100, before + k);
     if (a.armor === before) {
+      const hp0 = a.hp;
       a.hp = Math.min(a.maxHp, a.hp + Math.round(a.maxHp * .25));
-      return '护甲已满 · 生命回复';
+      if (a.hp > hp0) return '护甲已满 · 生命回复';
+      // 满甲又满血（幽灵猎手的常态）：回血也是空转。
+      // 补给箱在任何状态下都必须给出东西，否则玩家按完 E 什么也没发生。
+      for (const g of a.guns) g.reserve += g.def.mag * 3;
+      return '状态全满 · 弹药补给';
     }
     return `轻型护甲 +${a.armor - before}`;
   }
@@ -1969,10 +1979,12 @@ export class Game {
     const bob = a.onGround ? Math.sin(a.walkPhase * 2) * Math.min(1, a.speedNow / 6) * .035 : 0;
     const roll = a.onGround ? Math.sin(a.walkPhase) * Math.min(1, a.speedNow / 6) * .008 : 0;
     this.camRoll += (roll - this.camRoll) * Math.min(1, dt * 8);
-    const adsK = a.ads ? (a.scoped ? 0 : .55) : 1;
+    // 开镜按 adsTime 推进，而不是瞬间到位：重狙的镜要慢半拍才糊上来。
+    // 端点值（t=0 / t=1）与原来完全一致，所以只是把过渡时间变成枪的属性。
     const fovBase = (this.engine.camera as any)._baseFov || this.engine.camera.fov;
     (this.engine.camera as any)._baseFov = fovBase;
-    const target = a.scoped ? Math.max(14, fovBase * .28) : a.ads ? fovBase * .82 : fovBase;
+    const adsFov = a.scoped ? Math.max(14, fovBase * .28) : fovBase * .82;
+    const target = fovBase + (adsFov - fovBase) * a.adsT;
     if (Math.abs(cam.fov - target) > .01) {
       cam.fov += (target - cam.fov) * Math.min(1, dt * 12);
       cam.updateProjectionMatrix();
@@ -2034,7 +2046,8 @@ export class Game {
       cam.rotateX(a.pitch + a.punchP);
       cam.rotateZ(this.camRoll);
       // 第一人称枪模：后坐弹簧 / 切枪上膛 / 换弹 / 挥砍 全部由 ViewModel 驱动
-      const wantAds = a.ads ? 1 : 0;
+      // 目标值改成开镜进度（原来是布尔），举枪动画因此跟着 adsTime 走
+      const wantAds = a.adsT;
       // 举枪速度也吃重量：3kg 基准处仍是 12（M4A1 手感不变），巴雷特要慢一半多
       const wr = THREE.MathUtils.clamp(1 - (a.gun.def.weight - 3) * .07, .45, 1.1);
       this.adsK += (wantAds - this.adsK) * Math.min(1, dt * 12 * wr);
@@ -2074,7 +2087,10 @@ export class Game {
       weapon: g.def.name, slots,
       hum: tdm ? this.score[0] : this.actors.filter(x => x.faction === 'human' && x.alive).length,
       gho: tdm ? this.score[1] : this.actors.filter(x => x.faction === 'ghost' && x.alive).length,
-      humLabel: tdm ? '保卫者' : '人类', ghoLabel: tdm ? '潜伏者' : '幽灵',
+      // 回合制把「本队还剩几人」并进队伍名：对方只剩 1 个是这一模式里
+      // 最该一眼看到的决策信息（敢不敢冲），不值得为它新增 DOM 和 CSS
+      humLabel: tdm ? (this.isRounds ? `保卫者 · 剩 ${this.rndAlive('human')}` : '保卫者') : '人类',
+      ghoLabel: tdm ? (this.isRounds ? `潜伏者 · 剩 ${this.rndAlive('ghost')}` : '潜伏者') : '幽灵',
       time: this.isRounds ? fmt(Math.max(0, this.rnd.brk > 0 ? this.rnd.brk : this.rnd.left))
         : (this.phase === 'prep' ? fmt(this.prepLeft) : fmt(Math.max(0, this.timeLeft))),
       phase: this.isRounds
