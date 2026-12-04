@@ -179,5 +179,22 @@
   <div id="toast"></div>
 </div>
 <script type="module" src="/src/main.ts"></script>
+<script>
+  /* 兜底提示：如果 GitHub Pages 的 Source 被设成「Deploy from a branch」，线上服务的是这份源码
+     index.html —— /src/main.ts 会被当成 video/mp2t 返回，模块不执行，页面只会白屏。
+     这里给出人话，而不是让人对着空白页猜。 */
+  setTimeout(function () {
+    if (window.__g) return;
+    var d = document.createElement('div');
+    d.setAttribute('style', 'position:fixed;inset:0;z-index:9999;background:#0b0e13;color:#e8edf5;'
+      + 'display:flex;align-items:center;justify-content:center;text-align:center;padding:28px;'
+      + 'font:15px/2 system-ui,"Microsoft YaHei",sans-serif');
+    d.innerHTML = '<div><b style="font-size:20px;letter-spacing:1px">这是源码页，不是构建产物</b><br>'
+      + 'GitHub Pages 的 Source 要选 <b>GitHub Actions</b>（不是 Deploy from a branch），<br>'
+      + '并确认 <b>部署到 GitHub Pages</b> 那次 run 是绿的。<br>'
+      + '本地开发请直接跑 <b>npm run dev</b>，或构建后 <b>npm run preview</b>。</div>';
+    document.body.appendChild(d);
+  }, 6000);
+</script>
 </body>
 </html>
