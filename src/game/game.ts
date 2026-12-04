@@ -343,7 +343,7 @@ export class Game {
     this.updateNades(step);
     this.updateFx(step);
     this.updateCamera(dt);
-    if (!tdm) this.checkHero();
+    if (!tdm) { this.checkBioEnd(); this.checkHero(); }
     this.hud.update(this.view());
     this.hud.radar(this.local.pos, this.local.yaw, this.actors);
     if (inp.keys.has('Tab')) this.showBoard();
@@ -447,19 +447,32 @@ export class Game {
     if (FX[fx].faction === 'ghost') this.burstFx(a.pos.clone().add(new THREE.Vector3(0, 1.1, 0)), GLOW[fx], 2);
   }
 
+  /**
+   * 生化模式胜负判定。必须与「猎手觉醒」解耦：这两条以前写在 checkHero 里，
+   * 而 checkHero 开头就是 `if (this.hero) return`，于是猎手一旦诞生，
+   * 猎手被杀光、幽灵被全歼都不再结算，只能干等倒计时跑完 —— 这就是
+   * 「结束机制没了」的根因。另外幽灵被击退只是暂时下场（6 秒重生），
+   * 只有永久淘汰（猎手 slay）才算清场。
+   */
+  private checkBioEnd() {
+    if (this.phase !== 'infect') return;      // 准备阶段还没有幽灵，不能判胜
+    let humans = 0, ghostLeft = 0, ghostTotal = 0;
+    for (const a of this.actors) {
+      if (a.faction === 'human') { if (a.alive) humans++; continue; }
+      ghostTotal++;
+      if (a.alive || a.respawnAt > 0) ghostLeft++;
+    }
+    if (humans === 0) {
+      this.finish('ghost', this.hero ? '猎手陨落 · 人类全灭' : '最后的人类倒下了');
+      return;
+    }
+    if (ghostTotal > 0 && ghostLeft === 0) this.finish('human', '所有幽灵被猎杀');
+  }
+
   private checkHero() {
     if (this.phase !== 'infect' || this.hero) return;
     const humans = this.actors.filter(a => a.faction === 'human' && a.alive);
-    const ghosts = this.actors.filter(a => a.faction === 'ghost');
-    if (ghosts.length === 0) {
-      this.finish('human', '所有幽灵被猎杀');
-      return;
-    }
-    if (humans.length === 0) {
-      this.finish('ghost', '最后的人类倒下了');
-      return;
-    }
-    if (humans.length <= 2) {
+    if (humans.length && humans.length <= 2) {
       const best = humans.slice().sort((x, y) => (y.isLocal ? 1e6 : 0) + y.damage - ((x.isLocal ? 1e6 : 0) + x.damage))[0];
       this.makeHero(best);
     }

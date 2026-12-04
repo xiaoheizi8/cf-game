@@ -507,26 +507,34 @@ const T_INJECT = () => {
       a.path = [];
       a.repath = 0;
     });
-    let hits = 0, seen = 0, high = 0, maxY = -99;
+    let seen = 0, hits = 0, lateSeen = 0, lateHit = 0, maxY = -99;
+    const arrived = new Set();
     for (let i = 0; i < 1500; i++) {
       m.update(1 / 60);
-      if (i % 30 === 0) for (const a of m.actors) {
+      if (i % 30 !== 0) continue;
+      const late = i > 900;                       // 后半段才算“驻留”
+      for (const a of m.actors) {
         if (a.isLocal || a.faction !== 'human' || !a.alive || !a.camp) continue;
-        seen++;
+        seen++; if (late) lateSeen++;
         if (Math.hypot(a.pos.x - a.camp.x, a.pos.z - a.camp.z) < 3.4) {
-          hits++;
-          if (a.pos.y > a.camp.y - 1.2) high++;          // 真站上了台面
-          if (a.pos.y > maxY) maxY = a.pos.y;
+          hits++; arrived.add(a.id);
+          if (late) lateHit++;
+          if (a.pos.y > a.camp.y - 1.2) { if (a.pos.y > maxY) maxY = a.pos.y; }
         }
       }
     }
     return {
-      hits, seen, high, maxY: +maxY.toFixed(1), campN: m.campSpots.length,
+      hits, seen, arrived: arrived.size, late: +(lateHit / Math.max(1, lateSeen)).toFixed(2),
+      maxY: +maxY.toFixed(1), campN: m.campSpots.length,
       alive: m.actors.filter(a => !a.isLocal && a.alive && a.faction === 'human').length,
       ghostN: m.actors.filter(a => a.faction === 'ghost').length, phase: m.phase
     };
   });
-  ok('O 佣兵 AI 开进防守区并驻扎', camp.hits > camp.seen * .5, JSON.stringify(camp));
+  // 以前只看“全程命中率 > 0.5”，bot 在驻点周围转悠就会贴着阈值抖动（174/350 直接挂）。
+  // 真正要保的是：每台都找得到防守点并走上去，而且后半段确实待在那儿。
+  ok('O 佣兵 AI 开进防守区并驻扎',
+    camp.arrived >= camp.alive - 1 && camp.late >= .6 && camp.phase === 'prep',
+    JSON.stringify(camp));
 
   // P BOT 行为（重置阵营后快进 25 秒）
   const ai = await p.evaluate(() => {
@@ -697,6 +705,64 @@ const T_INJECT = () => {
     return { winner: m.winner, reason: m.reason };
   });
   ok('R 全人类感染 → 幽灵胜利', endG.winner === 'ghost', JSON.stringify(endG));
+  await p.waitForFunction(() => window.__g.screen === 'end', null, { timeout: 8000 });
+
+  // Q2 提前结算：猎手阵亡 / 幽灵全歼，都不该干等倒计时跑完
+  await p.click('#btnAgain');
+  await p.waitForTimeout(500);
+  const repel = await p.evaluate(() => {
+    const m = window.__g.game;
+    m.playing = true; m.phase = 'infect'; m.hero = null; m.timeLeft = 150;
+    for (const a of m.actors) if (a.faction === 'human') { a.alive = true; a.hp = 100; }
+    if (!m.actors.some(a => a.faction === 'ghost')) m.convert(m.actors[2], null, 'ghost');
+    for (const a of m.actors) if (a.faction === 'human') { a.alive = true; a.hp = 100; }
+    // 幽灵全部「被击退」：6 秒后重生，不算清场
+    for (const a of m.actors.filter(x => x.faction === 'ghost')) { a.alive = false; a.hp = 0; a.respawnAt = m.now + 6; }
+    m.update(1 / 60);
+    return { phase: m.phase, winner: m.winner };
+  });
+  ok('Q2 幽灵只是被击退（待重生）不算清场', repel.phase === 'infect', JSON.stringify(repel));
+  const wipe = await p.evaluate(() => {
+    const m = window.__g.game;
+    for (const a of m.actors) if (a.faction === 'human') { a.alive = false; a.hp = 0; }
+    m.update(1 / 60);
+    return { winner: m.winner, phase: m.phase };
+  });
+  ok('Q2 人类全灭立即结算', wipe.winner === 'ghost' && wipe.phase === 'over', JSON.stringify(wipe));
+  await p.waitForFunction(() => window.__g.screen === 'end', null, { timeout: 8000 });
+
+  await p.click('#btnAgain');
+  await p.waitForTimeout(500);
+  const heroDown = await p.evaluate(() => {
+    const m = window.__g.game;
+    m.playing = true; m.phase = 'infect'; m.hero = null; m.timeLeft = 150;
+    const hu = m.actors.filter(a => a.faction === 'human' && a.alive);
+    m.makeHero(hu[0]);
+    for (const a of m.actors) if (a.faction === 'human') { a.alive = false; a.hp = 0; }
+    m.update(1 / 60);
+    return { winner: m.winner, reason: m.reason, phase: m.phase, left: Math.round(m.timeLeft), hero: !!m.hero };
+  });
+  ok('Q2 猎手阵亡且人类全灭 → 立即判幽灵胜（不等倒计时）',
+    heroDown.winner === 'ghost' && heroDown.phase === 'over' && heroDown.left > 100 && /猎手陨落/.test(heroDown.reason),
+    JSON.stringify(heroDown));
+  await p.waitForFunction(() => window.__g.screen === 'end', null, { timeout: 8000 });
+
+  await p.click('#btnAgain');
+  await p.waitForTimeout(500);
+  const allSlay = await p.evaluate(() => {
+    const m = window.__g.game;
+    m.playing = true; m.phase = 'infect'; m.hero = null; m.timeLeft = 150;
+    if (!m.actors.some(a => a.faction === 'ghost')) m.convert(m.actors[2], null, 'ghost');
+    for (const a of m.actors) if (a.faction === 'human') { a.alive = true; a.hp = 100; }
+    // 永久淘汰：respawnAt = 0（只有猎手 slay 会这样）
+    const gh = m.actors.filter(a => a.faction === 'ghost');
+    for (const a of gh) { a.alive = false; a.hp = 0; a.respawnAt = 0; }
+    m.update(1 / 60);
+    return { winner: m.winner, reason: m.reason, phase: m.phase, left: Math.round(m.timeLeft), gN: gh.length };
+  });
+  ok('Q2 幽灵被永久淘汰 → 立即判人类胜',
+    allSlay.winner === 'human' && allSlay.phase === 'over' && allSlay.left > 100 && allSlay.gN > 0,
+    JSON.stringify(allSlay));
   await p.waitForFunction(() => window.__g.screen === 'end', null, { timeout: 8000 });
 
   // S 幽灵阵营开局
