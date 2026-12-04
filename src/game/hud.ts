@@ -12,6 +12,8 @@ export interface HudView {
   scoped: boolean; ghostView: boolean;
   /** 生化：被抓后的形态选择窗口（null = 没有） */
   pick?: { left: number; total: number; fx: string; quota: { ghost: number; red: number; mother: number } } | null;
+  /** 回合歼灭：回合表（null = 不是回合模式）。hum/gho 在此模式下是「回合胜场」而非击杀 */
+  round?: { no: number; need: number; wins: number[]; kills: number[]; live: boolean; played: number } | null;
 }
 export interface Row { name: string; kills: number; deaths: number; score: number; ghost: boolean; me: boolean; hp: number; side: string; dmg: number; }
 

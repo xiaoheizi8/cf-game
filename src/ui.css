@@ -402,9 +402,12 @@ html, body {
 /* 模式选择：两张卡片 + 经典版入口 */
 .modes { display: flex; gap: 8px; flex-wrap: wrap; }
 .mcard {
-  flex: 1 1 150px;
+  /* 三张模式卡必须挤在同一行：菜单在 720p 下已经顶到底，
+     换行会把「开始」按钮推出视口（check 断言过这件事） */
+  flex: 1 1 30%;
+  min-width: 0;
   text-align: left;
-  padding: 10px 12px;
+  padding: 9px 10px;
   background: rgba(255, 255, 255, .05);
   border: 1px solid var(--line);
   border-radius: 8px;

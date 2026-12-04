@@ -11,7 +11,7 @@ import type { Hud, HudView, Row, SlotInfo } from './hud';
 import type { Audio } from '../core/audio';
 import type { Input } from '../core/input';
 
-export type Mode = 'bio' | 'tdm';
+export type Mode = 'bio' | 'tdm' | 'rounds';
 /** 想变成的幽灵形态：auto = 按名额与概率随机 */
 export type GhostPick = 'auto' | 'ghost' | 'red' | 'mother';
 
@@ -26,6 +26,32 @@ export interface GameCfg {
   limit: number;
   /** 生化：偏好的幽灵形态 */
   ghostPick?: GhostPick;
+  /** 回合歼灭：抢几个回合胜利 */
+  needRounds?: number;
+  /** 回合歼灭：单回合时长（秒） */
+  roundTime?: number;
+  /** 回合歼灭：回合间准备期（秒） */
+  breakTime?: number;
+}
+
+/** 回合制状态（参考 CF 爆破/团竞的回合玩法，简化为单命歼灭） */
+export interface RoundState {
+  /** 第几回合，1 起 */
+  no: number;
+  /** 双方回合胜场 [保卫者, 潜伏者] */
+  wins: [number, number];
+  /** 抢几胜 */
+  need: number;
+  /** 本回合剩余秒数 */
+  left: number;
+  /** 回合间准备期剩余秒数（>0 表示未开打） */
+  brk: number;
+  /** 本回合是否进行中 */
+  live: boolean;
+  /** 已打回合数，用于半场换边 */
+  played: number;
+  /** 本回合胜者：'' 未定，'draw' 平 */
+  winner: '' | 'draw' | 'human' | 'ghost';
 }
 
 const NAMES = ['雷霆', '飞虎', '猎鹰', '夜莺', '山猫', '铁砧', '白狼', '毒蝎', '黑豹', '红隼', '影狼', '银狐'];
@@ -43,6 +69,18 @@ interface Tracer { line: THREE.Line; ttl: number; max: number; }
 export class Game {
   cfg: GameCfg = { mode: 'bio', team: 'human', size: 8, diff: 'normal', round: 180, limit: 30 };
   phase: 'prep' | 'infect' | 'play' | 'over' = 'prep';
+  /**
+   * 是否为「两队对枪」型模式（团队竞技 / 回合歼灭）。
+   * 这两个模式在阵营名、出生半场、AI 漫游、装备重置上语义一致，
+   * 只有回合规则不同 —— 所以统一用这个访问器，而不是散落的 mode === 'tdm'。
+   */
+  get teamMode() { return this.cfg.mode === 'tdm' || this.cfg.mode === 'rounds'; }
+  get isRounds() { return this.cfg.mode === 'rounds'; }
+  rnd: RoundState = { no: 1, wins: [0, 0], need: 5, left: 75, brk: 6, live: false, played: 0, winner: '' };
+  /** 回合歼灭：本回合双方击杀数（score 在回合模式下是「回合胜场」，不是击杀） */
+  rndKills: [number, number] = [0, 0];
+  /** 第几回合后换边（默认打满 need*2-1 的一半） */
+  private halfAt = 5;
   actors: Actor[] = [];
   local!: Actor;
   hero: Actor | null = null;
@@ -128,18 +166,19 @@ export class Game {
 
   /** 阵营中文名（模式不同叫法不同） */
   sideName(faction: 'human' | 'ghost') {
-    return this.cfg.mode === 'tdm' ? (faction === 'human' ? '保卫者' : '潜伏者') : (faction === 'human' ? '人类' : '幽灵');
+    return this.teamMode ? (faction === 'human' ? '保卫者' : '潜伏者') : (faction === 'human' ? '人类' : '幽灵');
   }
 
   // ---------------------------------------------------------------- 生命周期
   start(cfg: GameCfg) {
     this.cfg = cfg;
-    const tdm = cfg.mode === 'tdm';
+    const tdm = cfg.mode !== 'bio';
     const d = DIFF[cfg.diff];
     for (const a of this.actors) this.engine.scene.remove(a.root);
     this.actors = [];
     this.clearFx();
-    this.phase = tdm ? 'play' : 'prep';
+    // 回合歼灭开局进入准备期（brk），不能直接进 play
+    this.phase = (tdm && cfg.mode !== 'rounds') ? 'play' : 'prep';
     this.prepLeft = 12;
     this.timeLeft = cfg.round;
     this.winner = null;
@@ -154,8 +193,19 @@ export class Game {
     this.cineT = 0;
     this.cineActor = null;
     this.pendingConvert = null;
+    // 回合歼灭：初始化回合表。score 在此模式下语义是「回合胜场」，
+    // 单回合击杀数另存 rndKills，否则 HUD 上「3 : 1」会被读成 3 杀。
+    this.rndKills = [0, 0];
+    // 半场换边：抢 n 胜最多打 2n-1 回合，第 n 回合打完正好过半
+    this.halfAt = cfg.needRounds || 5;
+    this.rnd = {
+      no: 1, wins: [0, 0], need: cfg.needRounds || 5,
+      left: cfg.roundTime || 75, brk: cfg.breakTime || 6,
+      live: false, played: 0, winner: ''
+    };
+    if (cfg.mode === 'rounds') this.timeLeft = this.rnd.brk;
     // 名额：人多才允许母体；红幽灵按人数给 2~3 个，保证人类有喘息
-    this.ghostQuota = cfg.mode === 'tdm'
+    this.ghostQuota = cfg.mode !== 'bio'
       ? { ghost: 99, red: 0, mother: 0 }
       : { ghost: 99, red: cfg.size >= 10 ? 3 : 2, mother: cfg.size >= 8 ? 1 : 0 };
     const n = cfg.size;
@@ -206,7 +256,10 @@ export class Game {
       this.prepLeft = 0;
     }
     if (tdm) {
-      this.hud.feed(`${this.map.name} · 团队竞技：先拿 ${cfg.limit} 击杀，或时间到时分高的一方胜`, '');
+      // 文案必须分模式：回合歼灭说「先拿 40 击杀」会让玩家按竞技打法开局
+      this.hud.feed(cfg.mode === 'rounds'
+        ? `${this.map.name} · 回合歼灭：单命回合，先赢 ${this.rnd.need} 回合（${this.rnd.left / 60 | 0} 分钟一回合，全灭或时间到定胜负）`
+        : `${this.map.name} · 团队竞技：先拿 ${cfg.limit} 击杀，或时间到时分高的一方胜`, '');
       const g = this.actors[0];
       if (g.faction === 'ghost') g.name = '你（潜伏者）';
     }
@@ -270,7 +323,19 @@ export class Game {
     this.now += step;
     const inp = this.input;
     if (this.phase !== 'over') {
-      if (this.cfg.mode === 'tdm') {
+      if (this.isRounds) {
+        if (this.rnd.brk > 0) {
+          this.rnd.brk -= step;
+          const w = Math.ceil(this.rnd.brk);
+          if (w > 0 && w !== this.prepWarned) { this.prepWarned = w; this.audio.growl(.5 + (6 - w) * .06); }
+          if (this.rnd.brk <= 0) this.beginRound();
+        } else if (this.rnd.live) {
+          this.rnd.left -= step;
+          this.timeLeft = this.rnd.left;
+          if (this.rnd.left <= 0) this.endRound(this.rndAlive('human') > this.rndAlive('ghost') ? 'human'
+            : this.rndAlive('ghost') > this.rndAlive('human') ? 'ghost' : 'draw', '时间到 · 按存活判定');
+        }
+      } else if (this.cfg.mode === 'tdm') {
         this.timeLeft -= step;
         if (this.score[0] >= this.cfg.limit) this.finish('human', `保卫者达成 ${this.cfg.limit} 击杀`);
         else if (this.score[1] >= this.cfg.limit) this.finish('ghost', `潜伏者达成 ${this.cfg.limit} 击杀`);
@@ -306,7 +371,7 @@ export class Game {
       bpm: this.local.alive ? 1.0 + (1 - Math.max(0, this.local.hp) / Math.max(1, this.local.maxHp)) * 1.9 : 0
     });
     // AI
-    const tdm = this.cfg.mode === 'tdm';
+    const tdm = this.teamMode;
     for (const a of this.actors) {
       // 掉出世界兜底：几何缝隙或异常位移导致 y 掉到世界外时拉回出生点，
       // 否则会一直自由落体，看起来就是“人机卡住不动”
@@ -529,7 +594,7 @@ export class Game {
   }
 
   private respawnActor(a: Actor) {
-    const tdm = this.cfg.mode === 'tdm';
+    const tdm = this.teamMode;
     const pool = tdm
       ? (a.faction === 'human' ? (this.map.aSpawns || this.map.humanSpawns) : (this.map.bSpawns || this.map.ghostSpawns))
       : this.map.ghostSpawns;
@@ -544,7 +609,7 @@ export class Game {
     a.root.position.copy(a.pos);
     if (tdm) { a.load(HUMAN_LOADOUT); a.slot = 0; if (a.isLocal) this.pickViewModel(true); }
     // 出生保护：人机也给，否则重生点会变成刷人场。开火即解除（见 breakShield）
-    a.shield = this.now + (this.cfg.mode === 'tdm' ? 2.0 : 1.6);
+    a.shield = this.now + (this.teamMode ? 2.0 : 1.6);
     this.burstFx(a.pos.clone().add(new THREE.Vector3(0, 1, 0)), GLOW[a.fx], 1.6);
   }
 
@@ -552,6 +617,96 @@ export class Game {
     const [a, b] = this.score;
     if (a === b) this.finish('human', '时间到 · 双方战平');
     else this.finish(a > b ? 'human' : 'ghost', '时间到 · 比分 ' + a + ' : ' + b);
+  }
+
+  // ---------------------------------------------------------------- 回合歼灭
+  /** 本回合双方存活数（判定全灭用；本地也算在内） */
+  rndAlive(f: 'human' | 'ghost') {
+    return this.actors.filter(a => a.faction === f && a.alive).length;
+  }
+
+  private beginRound() {
+    const r = this.rnd;
+    r.live = true;
+    r.brk = 0;
+    r.winner = '';
+    this.rndKills = [0, 0];
+    this.timeLeft = r.left;
+    this.phase = 'play';
+    this.hud.toast(`第 ${r.no} 回合 · 开始`, true);
+    this.hud.feed(`第 ${r.no} 回合开始（${this.sideName('human')} ${r.wins[0]} : ${r.wins[1]} ${this.sideName('ghost')}）`, 'inf');
+    this.audio.growl(.6);
+    // 开局即判一次：万一某队在准备期就已经是 0 人（外部改动 / 重生失败），
+    // 否则这一回合再也没有人阵亡，checkRoundEnd 永远不会触发，会干等到时间耗尽。
+    this.checkRoundEnd();
+  }
+
+  /** 有人阵亡后检查是否一全队清空 */
+  private checkRoundEnd() {
+    const r = this.rnd;
+    if (!this.isRounds || !r.live) return;
+    const h = this.rndAlive('human'), g = this.rndAlive('ghost');
+    if (h === 0 && g === 0) this.endRound('draw', '同归于尽');
+    else if (g === 0) this.endRound('human', '潜伏者全灭');
+    else if (h === 0) this.endRound('ghost', '保卫者全灭');
+  }
+
+  private endRound(win: 'human' | 'ghost' | 'draw', reason: string) {
+    const r = this.rnd;
+    if (!r.live) return;
+    r.live = false;
+    r.winner = win;
+    r.played++;
+    if (win === 'draw') { r.wins[0]++; r.wins[1]++; }   // 平局双方各记一胜，保证比赛一定会结束
+    else r.wins[win === 'human' ? 0 : 1]++;
+    this.score = [r.wins[0], r.wins[1]];
+    this.phase = 'prep';
+    this.hud.toast(win === 'draw' ? `回合平局 · ${reason}`
+      : `${this.sideName(win)} 拿下第 ${r.no} 回合 · ${reason}`, true);
+    this.audio.growl(win === 'human' ? .5 : 1.5);
+    if (r.wins[0] >= r.need || r.wins[1] >= r.need) {
+      const w = r.wins[0] >= r.need ? 'human' : 'ghost';
+      this.finish(w, `回合比分 ${r.wins[0]} : ${r.wins[1]}`);
+      return;
+    }
+    this.nextRound();
+  }
+
+  private nextRound() {
+    const r = this.rnd;
+    r.no++;
+    r.left = this.cfg.roundTime || 75;
+    r.brk = this.cfg.breakTime || 6;
+    r.live = false;
+    // 半场换边：已打回合数过半时交换阵营。阵营在这里只是队伍标签
+    // （回合歼灭全员用人类装备、AI 走 botHuman），换边只影响出生半场。
+    if (r.played === Math.ceil(this.halfAt)) this.swapSides();
+    for (const a of this.actors) {
+      if (a.fx === 'hero') continue;
+      a.alive = true; a.hp = a.maxHp; a.armor = a.isLocal ? a.armor : 100;
+      a.respawnAt = 0; a.shield = 0; a.streak = 0;
+      a.path = []; a.repath = 0;
+      a.root.visible = true; a.root.rotation.set(0, 0, 0);
+    }
+    this.respawnAllToBase();
+    this.timeLeft = r.brk;
+    this.score = [r.wins[0], r.wins[1]];
+  }
+
+  /** 换边：交换阵营标签，使双方出生半场对调 */
+  private swapSides() {
+    for (const a of this.actors) {
+      a.faction = a.faction === 'human' ? 'ghost' : 'human';
+    }
+    this.hud.toast('交换半场', false);
+  }
+
+  /** 把全员送回各自阵营出生点 */
+  private respawnAllToBase() {
+    for (const a of this.actors) {
+      if (a.fx === 'hero') continue;
+      this.respawnActor(a);
+    }
   }
 
   private finish(win: 'human' | 'ghost', reason: string) {
@@ -658,7 +813,9 @@ export class Game {
     void dt;
     const a = this.local;
     if (a.respawnAt > 0 && this.now > a.respawnAt) {
-      if (this.cfg.mode === 'tdm' || a.faction === 'ghost') this.respawnActor(a);
+      // 回合歼灭：回合内不复活（单命），由 startRound 统一拉起
+      if (this.isRounds) { /* 等待回合结束 */ }
+      else if (this.cfg.mode === 'tdm' || a.faction === 'ghost') this.respawnActor(a);
     }
   }
 
@@ -965,6 +1122,8 @@ export class Game {
 
   private damage(t: Actor, dmg: number, by: Actor | null, d: WDef | null, part = 'body'): boolean {
     if (!t.alive) return false;
+    // 回合歼灭的准备期不计伤害：倒计时里对枪没有意义，还会把开局变成混乱
+    if (this.isRounds && !this.rnd.live) return false;
     if (t.iframe > 0) {
       // 觉醒无敌 / 重生保护：不掉血，但要有金色格挡反馈
       this.puff(t.pos.clone().setY(t.pos.y + 1.2), 0xffd25a, .45);
@@ -1039,6 +1198,20 @@ export class Game {
       }
     }
     t.streak = 0;
+    if (this.isRounds && this.rnd.live) {
+      // 回合歼灭：单命，本回合不再复活。击杀仍计分（HUD 与结算要用），
+      // 但胜负由「一全队阵亡 / 时间到」决定，而不是抢击杀数。
+      const idx = t.faction === 'human' ? 1 : 0;
+      this.score[idx]++;
+      const kc = by && by.faction === 'human' ? '#5ab0ff' : '#ff6a5a';
+      this.hud.feed(`<span style="color:${kc}">${by ? by.name : '—'}</span> 击杀 ${t.name}`, 'kill');
+      t.respawnAt = 0;
+      t.root.visible = false;
+      if (t.isLocal) this.hud.toast('你已阵亡 · 本回合观战', true);
+      else if (by && by.isLocal) this.hud.toast('击杀 +1', false);
+      this.checkRoundEnd();
+      return;
+    }
     if (this.cfg.mode === 'tdm') {
       // 竞技：人人 3 秒重生，击杀计入对方比分
       const idx = t.faction === 'human' ? 1 : 0;
@@ -1123,7 +1296,7 @@ export class Game {
     const om = owner ? this.actors.find(x => x.id === owner) : null;
     for (const a of this.actors) {
       if (!a.alive) continue;
-      if (this.cfg.mode === 'tdm' && om && om.faction === a.faction) continue;
+      if (this.teamMode && om && om.faction === a.faction) continue;
       const c = a.pos.clone().setY(a.pos.y + .9);
       const dist = c.distanceTo(pos);
       if (dist > 6.5) continue;
@@ -1894,7 +2067,7 @@ export class Game {
       mag: x.def.type === 'melee' || x.def.type === 'grenade' ? (x.def.type === 'grenade' ? String(x.mag) : '∞') : x.mag + '/' + x.reserve
     }));
     const mm = g.def.type === 'melee' ? -1 : g.mag;
-    const tdm = this.cfg.mode === 'tdm';
+    const tdm = this.teamMode;
     return {
       hp: a.hp, maxHp: a.maxHp, armor: Math.round((a.armor || 0) + (a.burst > this.now ? 60 : 0)),
       mag: mm, reserve: g.def.type === 'melee' ? 0 : g.reserve,
@@ -1902,9 +2075,19 @@ export class Game {
       hum: tdm ? this.score[0] : this.actors.filter(x => x.faction === 'human' && x.alive).length,
       gho: tdm ? this.score[1] : this.actors.filter(x => x.faction === 'ghost' && x.alive).length,
       humLabel: tdm ? '保卫者' : '人类', ghoLabel: tdm ? '潜伏者' : '幽灵',
-      time: this.phase === 'prep' ? fmt(this.prepLeft) : fmt(Math.max(0, this.timeLeft)),
-      phase: this.phase === 'prep' ? '准备阶段' : this.phase === 'over' ? '对局结束' : tdm ? '竞技阶段' : '感染阶段',
-      warn: this.phase === 'infect' || (tdm && this.phase === 'play' && (this.timeLeft < 30 || this.score[0] >= this.cfg.limit - 3 || this.score[1] >= this.cfg.limit - 3)),
+      time: this.isRounds ? fmt(Math.max(0, this.rnd.brk > 0 ? this.rnd.brk : this.rnd.left))
+        : (this.phase === 'prep' ? fmt(this.prepLeft) : fmt(Math.max(0, this.timeLeft))),
+      phase: this.isRounds
+        ? (this.rnd.brk > 0 ? `第 ${this.rnd.no} 回合 · 准备` : `第 ${this.rnd.no} 回合 · 进行中`)
+        : (this.phase === 'prep' ? '准备阶段' : this.phase === 'over' ? '对局结束' : tdm ? '竞技阶段' : '感染阶段'),
+      /** 回合歼灭专用：HUD 与断言据此显示「抢几胜 / 已打几回合」 */
+      round: this.isRounds ? {
+        no: this.rnd.no, need: this.rnd.need, wins: this.rnd.wins.slice(),
+        kills: this.rndKills.slice(), live: this.rnd.live, played: this.rnd.played
+      } : null,
+      warn: this.isRounds
+        ? (this.rnd.live && this.rnd.left < 15) || this.rnd.wins[0] >= this.rnd.need - 1 || this.rnd.wins[1] >= this.rnd.need - 1
+        : (this.phase === 'infect' || (tdm && this.phase === 'play' && (this.timeLeft < 30 || this.score[0] >= this.cfg.limit - 3 || this.score[1] >= this.cfg.limit - 3))),
       hero: a.heroEnergy, heroOn: a.fx === 'hero', heroLabel: a.burst > this.now ? '猎手爆发中' : '猎手能量',
       skill: sk.v, skillOn: sk.on, skillKey: sk.key, skillReady: sk.ready,
       scoped: a.scoped, ghostView: !tdm && a.faction === 'ghost',
@@ -1916,7 +2099,7 @@ export class Game {
   }
 
   boardRows(): Row[] {
-    const tdm = this.cfg.mode === 'tdm';
+    const tdm = this.teamMode;
     return this.actors.slice().sort((x, y) => y.score - x.score).map(r => ({
       name: r.name, kills: r.kills, deaths: r.deaths, score: r.score, ghost: r.faction === 'ghost', me: r.isLocal, hp: r.hp, dmg: r.damage,
       side: tdm ? (r.faction === 'human' ? '保卫者' : '潜伏者') : (r.faction === 'ghost' ? '幽灵' : (r.hp <= 0 ? '阵亡' : '人类'))
@@ -1924,7 +2107,7 @@ export class Game {
   }
 
   private showBoard() {
-    const tdm = this.cfg.mode === 'tdm';
+    const tdm = this.teamMode;
     const mid = tdm ? this.score[0] + ' : ' + this.score[1] : (this.phase === 'prep' ? '准备' : '感染');
     this.hud.board(this.boardRows(), `${this.map.name} · ${mid} ${fmt(this.phase === 'prep' ? this.prepLeft : this.timeLeft)}`);
   }

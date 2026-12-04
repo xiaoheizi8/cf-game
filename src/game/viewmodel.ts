@@ -112,12 +112,13 @@ export class ViewModel {
       gold: new THREE.MeshLambertMaterial({ color: 0xb0a487 }),
       blade: new THREE.MeshLambertMaterial({ color: 0xcfd6dc }),
       edge: new THREE.MeshLambertMaterial({ color: 0xeef3f7 }),
-      // 手套/袖子以前全是深灰蓝，和黑色枪身糊成一块铁。提亮一档，
-      // 手才从枪里分得出来（手指本来就细，再暗就彻底看不见了）。
-      glove: new THREE.MeshLambertMaterial({ color: 0x6f7885 }),
-      gloveDark: new THREE.MeshLambertMaterial({ color: 0x4a525c }),
-      sleeve: new THREE.MeshLambertMaterial({ color: 0x5a6a76 }),
-      cuff: new THREE.MeshLambertMaterial({ color: 0x39434f }),
+      // 手套/袖子以前是深灰蓝，和黑色枪身同色系 —— 只提亮度没用，色相不分
+      // 就糊成一块铁。改成沙色手套 + 橄榄袖：暖色对手上的冷灰金属，
+      // 一眼就能看出「这是两只手抓着枪」而不是「一坨深色几何」。
+      glove: new THREE.MeshLambertMaterial({ color: 0xb08d5f }),
+      gloveDark: new THREE.MeshLambertMaterial({ color: 0x876842 }),
+      sleeve: new THREE.MeshLambertMaterial({ color: 0x4d5a41 }),
+      cuff: new THREE.MeshLambertMaterial({ color: 0x39432f }),
     } as Record<string, THREE.Material>;
     this.flashMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(.34, .34),
@@ -439,11 +440,19 @@ export class ViewModel {
       bx(.022, .022, .06, gx - .03, gy - .02, gz - .05, M.gloveDark);  // 拇指压扳机
       bx(.078, .08, .12, fx, fy, fz, M.glove);                          // 托护木手（左）
       fingers(fx, fy, fz, -1, 1.15, false);
-      // 小臂一律朝下出画：横着往相机方向伸会被透视拉成一根木条
-      bx(.078, .05, .085, gx + .01, gy - .075, gz + .03, M.cuff);
-      bx(.072, .2, .078, gx + .015, gy - .19, gz + .05, M.sleeve);
-      bx(.08, .05, .085, fx - .02 * wide, fy - .065, fz + .02, M.cuff);
-      bx(.072, .2, .078, fx - .03 * wide, fy - .17, fz + .03, M.sleeve);
+      // 小臂：整条画出来一定翻车 —— 低模方杆无论怎么转都像吊着的电线杆。
+      // 而且绝对不能往 +z（相机方向）伸：透视会把它吹成画面里最大的一块，
+      // 比枪本身还显眼。正确做法是近乎垂直地下坠、深度基本不变，
+      // 让它被画面下缘干脆裁掉，玩家自己脑补出整条手臂。
+      const arm = (hx: number, hy: number, hz: number, side: number) => {
+        bx(.068, .034, .066, hx, hy - .046, hz - .004, M.cuff);                       // 腕口
+        const a = bx(.054, .11, .05, hx + .01 * side, hy - .104, hz - .008, M.sleeve);
+        a.rotation.x = .22;                                                             // 只微微前倾，主体垂直下坠
+        a.rotation.z = .16 * side;                                                      // 内八，肩比枪窄
+        bx(.06, .026, .056, hx + .016 * side, hy - .162, hz - .012, M.cuff);            // 袖口边
+      };
+      arm(gx, gy, gz, 1);
+      arm(fx, fy, fz, -1);
     };
     const muzzle = (x: number, y: number, z: number) => {
       const m = new THREE.Object3D();
@@ -485,7 +494,9 @@ export class ViewModel {
         bx(.018, .05, .1, 0, .08, -.16, M.poly);                       // 提把
         bx(.024, .03, .024, 0, .105, -.1, M.light);                    // 后照门
         bx(.014, .036, .014, 0, .075, -.62, M.light);                  // 前准星
-        hex(.04, .2, 0, .005, -.34, M.tan);                            // 护木
+        // 护木改深色：手套已经是沙色，护木再是沙色就和手糊成一坨，
+        // 「看得见手」的前提是手和它抓的东西色相不同。CF 的 M4 本来就是全黑。
+        hex(.04, .2, 0, .005, -.34, M.poly);                           // 护木
         cyl(.012, .3, 0, .01, -.56, M.blue);                           // 枪管
         cyl(.017, .07, 0, .01, -.72, M.steel);                         // 消焰器
         tilt(.04, .11, .07, 0, -.1, -.02, .3, M.poly);                 // 握把

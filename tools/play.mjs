@@ -1024,13 +1024,14 @@ const T_INJECT = () => {
     return {
       cards: cs.length, on: cs.filter(c => c.classList.contains('on')).map(c => c.dataset.m),
       limHidden: lim ? lim.classList.contains('hidden') : null,
+      ms: [...document.querySelectorAll('#modeSel .mcard')].map(c => c.dataset.m).join(','),
       title: document.getElementById('brandTitle').textContent,
       map: document.getElementById('mapName').textContent,
       classic: document.querySelector('.classic') ? document.querySelector('.classic').getAttribute('href') : null,
       mode: window.__g.opts.mode, mapName: window.__g.game.map ? window.__g.game.map.name : null
     };
   });
-  ok('T 主菜单两张模式卡片，默认生化', k0.cards === 2 && k0.on.join() === 'bio' && k0.mode === 'bio' && k0.title === '生化金字塔' && k0.mapName === '生化金字塔', JSON.stringify(k0));
+  ok('T 主菜单三张模式卡片（生化 / 竞技 / 回合），默认生化', k0.cards === 3 && k0.ms === 'bio,tdm,rounds' && k0.on.join() === 'bio' && k0.mode === 'bio' && k0.title === '生化金字塔' && k0.mapName === '生化金字塔', JSON.stringify(k0));
   ok('T 击杀目标行在生化模式下隐藏', k0.limHidden === true, 'hidden=' + k0.limHidden);
   ok('T 经典单文件版入口存在', k0.classic === 'cf.html', 'href=' + k0.classic);
 
@@ -1719,6 +1720,70 @@ const T_INJECT = () => {
   ok('T ?mode= 深链锁定模式（覆盖存档）', k6.mode === 'bio' && k6.map === '生化金字塔' && k6.on.join() === 'bio', JSON.stringify(k6));
 
   ok('T 团队竞技无脚本错误', errs.filter(e => /^(tdm|deeplink)/.test(e)).length === 0, errs.filter(e => /^(tdm|deeplink)/.test(e)).slice(0, 3).join(' | '));
+
+  // -------------------------------------------------- RD 回合歼灭（独立上下文，别污染前面）
+  const c7 = await browser.newContext({ viewport: { width: 1180, height: 720 } });
+  await c7.addInitScript(() => {
+    try {
+      localStorage.setItem('cf_bio_opts', JSON.stringify({
+        mode: 'rounds', team: 'human', size: 6, diff: 'normal', round: 300, limit: 40,
+        quality: 'low', vol: 0, fov: 78, view: 0, sens: 1, tsens: 1.15,
+        needRounds: 3, roundTime: 20, breakTime: 1
+      }));
+    } catch (e) { }
+  });
+  const pr = await c7.newPage();
+  pr.on('pageerror', e => errs.push('rounds pageerror: ' + e.message));
+  await pr.goto(BASE, { waitUntil: 'load' });
+  await pr.waitForFunction(() => window.__g && window.__g.screen === 'menu', null, { timeout: 60000 });
+  await pr.evaluate(() => document.getElementById('btnStart').click());
+  await pr.waitForFunction(() => window.__g.game.playing, null, { timeout: 30000 });
+  const rd = await pr.evaluate(() => {
+    const m = window.__g.game;
+    const tick = (n) => { for (let i = 0; i < n; i++) m.update(1 / 60); };
+    const wipe = (f) => { for (const a of m.actors.filter(x => x.faction === f && x.alive)) m.killActor(a, m.local, true); };
+    const out = {
+      map: m.map.name, mode: m.cfg.mode, teamMode: m.teamMode,
+      startPhase: m.phase, brk0: +m.rnd.brk.toFixed(1), need: m.rnd.need,
+      hudPhase: m.view().phase, roundField: m.view().round ? m.view().round.no : null
+    };
+    // 准备期不许有伤害
+    const g = m.actors.find(a => a.faction === 'ghost');
+    const hp0 = g.hp;
+    m.damage(g, 60, m.local, m.local.gun.def, 'body');
+    out.brkNoDamage = g.hp === hp0;
+    tick(90);                                   // brk=1s -> 第 1 回合开打
+    out.liveAfterBrk = m.rnd.live && m.phase === 'play';
+    wipe('ghost');                              // 歼灭判定
+    out.wins1 = m.rnd.wins.slice();
+    out.scoreIsWins = m.score[0] === m.rnd.wins[0];
+    out.allBackAlive = m.actors.filter(a => a.alive).length === m.actors.length;
+    out.roundNo2 = m.rnd.no;
+    out.brkAgain = m.rnd.brk > 0;
+    tick(90);
+    // 时间到判定（不打人，让 bot 自己打；只验证会给出回合胜场或平局）
+    out.hudPhaseLive = m.view().phase;
+    // 直接抢满
+    let guard = 0;
+    while (m.phase !== 'over' && guard++ < 30) {
+      if (!m.rnd.live) tick(90);
+      if (m.phase === 'over') break;
+      wipe('ghost');
+      if (m.rnd.live) tick(5);
+    }
+    out.over = { phase: m.phase, winner: m.winner, reason: m.reason, wins: m.rnd.wins.slice(), played: m.rnd.played, guard };
+    return out;
+  });
+  ok('RD 回合歼灭用运输船且以准备期开局', rd.mode === 'rounds' && rd.map === '运输船' && rd.teamMode === true && rd.startPhase === 'prep' && rd.brk0 > 0, JSON.stringify({ mode: rd.mode, map: rd.map, ph: rd.startPhase, brk: rd.brk0 }));
+  ok('RD HUD 报出回合数与「第 N 回合 · 准备」', rd.hudPhase === '第 1 回合 · 准备' && rd.roundField === 1, JSON.stringify({ p: rd.hudPhase, r: rd.roundField }));
+  ok('RD 准备期不计伤害', rd.brkNoDamage === true, 'brkNoDamage=' + rd.brkNoDamage);
+  ok('RD 全灭判回合胜且比分记的是回合胜场', rd.wins1[0] === 1 && rd.scoreIsWins === true && rd.roundNo2 === 2 && rd.brkAgain === true, JSON.stringify({ w: rd.wins1, s: rd.scoreIsWins, n: rd.roundNo2 }));
+  ok('RD 下一回合全员复活回到场上', rd.allBackAlive === true, 'alive=' + rd.allBackAlive);
+  ok('RD 开打后 HUD 切到「进行中」', /进行中/.test(rd.hudPhaseLive), 'hud=' + rd.hudPhaseLive);
+  ok('RD 抢满回合即结束对局并给出回合比分', rd.over.phase === 'over' && rd.over.winner === 'human' && rd.over.wins[0] >= rd.need && /回合比分/.test(rd.over.reason), JSON.stringify(rd.over));
+  ok('RD 回合歼灭无脚本错误', errs.filter(e => e.startsWith('rounds')).length === 0, errs.filter(e => e.startsWith('rounds')).slice(0, 2).join(' | '));
+
+
 
   console.log('------------------------------------------');
   console.log(`总计 ${pass + fail} 项，通过 ${pass}，失败 ${fail}`);

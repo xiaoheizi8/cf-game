@@ -12,13 +12,17 @@ import { Input } from './core/input';
 import { fsSupported, isFullscreen, setFullscreen, toggleFullscreen, onFsChange } from './core/fullscreen';
 
 export interface Opts {
-  /** bio=生化模式（生化金字塔），tdm=团队竞技（运输船） */
+  /** bio=生化模式（生化金字塔），tdm=团队竞技（运输船），rounds=回合歼灭（运输船，单命回合） */
   mode: Mode;
   team: 'human' | 'ghost';
   size: number;
   diff: 'easy' | 'normal' | 'hard';
   round: number;
   limit: number;
+  /** 回合歼灭：抢几胜 / 单回合秒数 / 回合间准备秒数（缺省 5 / 75 / 6） */
+  needRounds?: number;
+  roundTime?: number;
+  breakTime?: number;
   /** 生化：偏好的幽灵形态（被抓时倒计时内可临时改） */
   ghostPick: GhostPick;
   quality: 'low' | 'mid' | 'high';
@@ -32,7 +36,7 @@ export interface Opts {
 const KEY = 'cf_bio_opts';
 const FORCE_LOCK = /[?&]lock=1/.test(location.search);
 /** 直接进某个模式：?mode=tdm / ?mode=bio */
-const URL_MODE = (location.search.match(/[?&]mode=(bio|tdm)/) || [])[1] as Mode | undefined;
+const URL_MODE = (location.search.match(/[?&]mode=(bio|tdm|rounds)/) || [])[1] as Mode | undefined;
 const coarse = matchMedia('(pointer: coarse)').matches
   || (!matchMedia('(pointer: fine)').matches && navigator.maxTouchPoints > 0)
   || /[?&]touch(=|&|$)/.test(location.search);
@@ -57,6 +61,12 @@ const MODE_META: Record<Mode, { title: string; sub: string; story: string; load:
   tdm: {
     title: '运输船', sub: 'TRANSPORT · TEAM DEATHMATCH', map: '团队竞技',
     story: '黄昏的码头，一艘装满货柜的运输船靠在泊位上。<b>保卫者</b>占船艏，<b>潜伏者</b>守船艉，中间的集装箱巷是绞肉机——先打满击杀数的一方拿下这局。',
+    load: '靠泊运输船…',
+    sides: ['保卫者', '潜伏者'], sideHint: ['蓝队 · 船艏', '红队 · 船艉'], win: ['保卫者胜利', '潜伏者胜利'],
+  },
+  rounds: {
+    title: '运输船', sub: 'TRANSPORT · ROUND ELIMINATION', map: '回合歼灭',
+    story: '同一条船，换一套规矩：<b>每回合只有一条命</b>，打不死就只能看队友翻盘。歼灭对面全队拿下回合，<b>先赢 5 回合</b>者获胜，中途交换半场。集装箱巷的每一次探头都是真代价。',
     load: '靠泊运输船…',
     sides: ['保卫者', '潜伏者'], sideHint: ['蓝队 · 船艏', '红队 · 船艉'], win: ['保卫者胜利', '潜伏者胜利'],
   }
@@ -115,9 +125,10 @@ class App {
     document.querySelectorAll('.modeTdm').forEach(e => e.classList.toggle('hidden', this.opts.mode !== 'tdm'));
     document.querySelectorAll('.modeBio').forEach(e => e.classList.toggle('hidden', this.opts.mode !== 'bio'));
     document.querySelectorAll<HTMLElement>('#modeSel .mcard').forEach(c => c.classList.toggle('on', c.dataset.m === this.opts.mode));
-    document.getElementById('btnStart')!.textContent = this.opts.mode === 'bio' ? '开 始 生 化' : '开 始 对 抗';
-    if (this.screen !== 'loading') document.title = this.opts.mode === 'bio' ? '穿越火线 · 生化模式 — 生化金字塔' : '穿越火线 · 团队竞技 — 运输船';
-    if (notice) this.hud?.hint(this.opts.mode === 'bio' ? '生化模式 · 撑过倒计时或成为幽灵' : '团队竞技 · 先打满击杀数', 2600);
+    document.getElementById('btnStart')!.textContent = this.opts.mode === 'bio' ? '开 始 生 化' : this.opts.mode === 'rounds' ? '开 始 歼 灭' : '开 始 对 抗';
+    if (this.screen !== 'loading') document.title = `穿越火线 · ${m.map} — ${m.title}`;
+    if (notice) this.hud?.hint(this.opts.mode === 'bio' ? '生化模式 · 撑过倒计时或成为幽灵'
+      : this.opts.mode === 'rounds' ? '回合歼灭 · 单命回合，先赢 5 回合' : '团队竞技 · 先打满击杀数', 2600);
   }
 
   // ------------------------------------------------------------ 菜单 / 选项
@@ -147,8 +158,9 @@ class App {
       const inp = sl.querySelector('input')!;
       const span = sl.querySelector('span')!;
       const fmt = (v: number) => (k === 'fov' ? v.toFixed(0) : v.toFixed(2));
-      inp.value = String(this.opts[k]);
-      span.textContent = fmt(+this.opts[k]);
+      const num = () => +(this.opts[k] ?? 0);
+      inp.value = String(num());
+      span.textContent = fmt(num());
       inp.addEventListener('input', () => {
         (this.opts as any)[k] = +inp.value;
         span.textContent = fmt(+inp.value);
@@ -164,7 +176,7 @@ class App {
         this.opts.mode = m;
         this.save();
         // 地图不同，必须重建世界；?mode= 深链则改写参数后重载
-        if (URL_MODE) location.search = location.search.replace(/mode=(bio|tdm)/, 'mode=' + m);
+        if (URL_MODE) location.search = location.search.replace(/mode=(bio|tdm|rounds)/, 'mode=' + m);
         else location.reload();
       });
     });
@@ -224,7 +236,8 @@ class App {
     const step = (ms: number) => new Promise(r => setTimeout(r, ms));
     this.loading(.12, MODE_META[this.opts.mode].load);
     await step(24);
-    this.map = this.opts.mode === 'tdm' ? buildShip(this.engine.scene, this.world) : buildPyramid(this.engine.scene, this.world);
+    // 回合歼灭和团队竞技同图（运输船）：只有 bio 用金字塔
+    this.map = this.opts.mode === 'bio' ? buildPyramid(this.engine.scene, this.world) : buildShip(this.engine.scene, this.world);
     document.getElementById('mapName')!.textContent = this.map.name;
     this.loading(.55, '铺设导航网格…');
     await step(24);
@@ -247,6 +260,7 @@ class App {
     const cfg: GameCfg = {
       mode: this.opts.mode, team: this.opts.team, size: this.opts.size,
       diff: this.opts.diff, round: this.opts.round, limit: this.opts.limit,
+      needRounds: this.opts.needRounds, roundTime: this.opts.roundTime, breakTime: this.opts.breakTime,
       ghostPick: this.opts.ghostPick
     };
     this.game.start(cfg);
@@ -257,7 +271,7 @@ class App {
     this.show('play');
     this.requestLock();
     const m = MODE_META[cfg.mode];
-    this.hud.toast(cfg.mode === 'tdm'
+    this.hud.toast(cfg.mode !== 'bio'
       ? (cfg.team === 'ghost' ? '你被分到潜伏者（红）' : '你被分到保卫者（蓝）')
       : (cfg.team === 'ghost' ? '你以幽灵身份开局' : '准备阶段 · 抢占防守点'), true);
     this.hud.hint(this.input.isTouch ? '左半屏摇杆 · 右半屏转视角 · 右下开火' : 'WASD 移动 · 鼠标瞄准 · 左键开火 · R 换弹', 4200);
@@ -344,7 +358,7 @@ class App {
     this.show('end');
     const t = document.getElementById('endTitle')!;
     const me = this.game.local;
-    const tdm = this.game.cfg.mode === 'tdm';
+    const tdm = this.game.cfg.mode !== 'bio';
     const m = MODE_META[this.game.cfg.mode];
     const mine = me.faction === (win === 'human' ? 'human' : 'ghost');
     t.textContent = tdm && reason.includes('战平') ? '平 局' : m.win[win === 'human' ? 0 : 1];
@@ -353,7 +367,9 @@ class App {
     const sc = this.game.score;
     const rows: [string, string][] = tdm
       ? [
-        ['最终比分', `${sc[0]} : ${sc[1]}（目标 ${this.game.cfg.limit}）`],
+        ['最终比分', this.game.cfg.mode === 'rounds'
+          ? `${sc[0]} : ${sc[1]}（抢 ${this.game.rnd.need} 回合胜 · 已打 ${this.game.rnd.played} 回合）`
+          : `${sc[0]} : ${sc[1]}（目标 ${this.game.cfg.limit}）`],
         ['我的击杀 / 死亡', `${me.kills} / ${me.deaths}`],
         ['造成伤害', String(Math.round(me.damage))],
         ['个人得分', String(Math.round(me.score))],
@@ -399,7 +415,7 @@ class App {
     if (this.screen === 'play' || this.screen === 'pause') {
       this.game.update(dt);
     } else {
-      const tdm = this.opts.mode === 'tdm';
+      const tdm = this.opts.mode !== 'bio';   // 回合歼灭与团队竞技同图，用同一套机位
       this.orbit += dt * (tdm ? .042 : .055);
       const r = tdm ? 66 : 54;
       cam.position.set(Math.cos(this.orbit) * r, (tdm ? 18 : 22) + Math.sin(this.orbit * .7) * (tdm ? 4 : 6), Math.sin(this.orbit) * r * (tdm ? .58 : 1));
