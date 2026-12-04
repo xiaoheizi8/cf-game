@@ -34,6 +34,13 @@ const KICK: Record<string, [number, number]> = {
   ak47: [.04, .07], m4a1: [.032, .05], mp5: [.024, .035], awm: [.09, .2],
   deagle: [.05, .13], knife: [0, 0], machete: [0, 0], hero: [0, 0],
   claw: [0, 0], redclaw: [0, 0], mother: [0, 0], he: [0, 0],
+  scar: [.036, .058], p90: [.02, .03], aa12: [.07, .16], barrett: [.12, .26], m134: [.028, .05],
+};
+
+/** 枪口焰基准大小 */
+const FLASH: Record<string, number> = {
+  awm: 1.8, barrett: 2.2, m134: 1.5, aa12: 1.7, scar: 1.05, ak47: 1.05,
+  m4a1: 1, mp5: .8, p90: .78, deagle: 1.2, he: .9
 };
 
 type Anim =
@@ -48,6 +55,8 @@ export interface VmState {
   ads: number;          // 0~1 平滑后的瞄准系数
   lookDX: number;       // 本帧视角变化（弧度）
   lookDY: number;
+  /** Actor.spMul()：0.7（巴雷特）~1.1（军刀），驱动甩枪滞后与摆动的沉度 */
+  weight: number;
 }
 
 export class ViewModel {
@@ -163,8 +172,9 @@ export class ViewModel {
     this.kickRotV += k[1] * 38;
     this.flashT = .05;
     this.flashMesh.visible = true;
-    const s = this.id === 'awm' ? 1.6 : this.id === 'deagle' ? 1.2 : this.id === 'mp5' ? .8 : 1;
-    this.flashMesh.scale.setScalar(s * (.8 + Math.random() * .45));
+    // 枪口焰按枪分档：大炮和加特林是火球，冲锋枪短促，霰弹宽
+    const s = (FLASH[this.id] ?? 1) * (.8 + Math.random() * .45);
+    this.flashMesh.scale.set(s * (this.id === 'aa12' ? 1.5 : 1), s, s);
     this.flashMesh.rotation.z = Math.random() * Math.PI;
     if (this.id === 'awm') this.anim = { type: 'bolt', t: 0, dur: 1.3 };
     else this.ejectShell();
@@ -231,18 +241,21 @@ export class ViewModel {
     this.kick += this.kickV * dt;
     this.kickRotV += (-K * this.kickRot - C * this.kickRotV) * dt;
     this.kickRot += this.kickRotV * dt;
-    // 甩枪惯性（lookDX/lookDY 为本帧视角弧度）
-    const ox = THREE.MathUtils.clamp(-st.lookDX * 1.6, -.05, .05);
-    const oy = THREE.MathUtils.clamp(st.lookDY * 1.6, -.04, .04);
-    this.sway.x += (ox - this.sway.x) * Math.min(1, dt * 9);
-    this.sway.y += (oy - this.sway.y) * Math.min(1, dt * 9);
-    // 走路摆动
+    // 甩枪惯性（lookDX/lookDY 为本帧视角弧度）。
+    // 携行重量越大滞后越明显：.7 → 1.54 倍沉，1.1（军刀）→ 0.82 倍跟手。
+    // 老调用方（含调试脚本）不传 weight，按步枪基准处理，别让 NaN 污染整条链。
+    const lag = 1 + (1 - (Number.isFinite(st.weight) ? st.weight : 1)) * 1.8;
+    const ox = THREE.MathUtils.clamp(-st.lookDX * 1.6 * lag, -.05 * lag, .05 * lag);
+    const oy = THREE.MathUtils.clamp(st.lookDY * 1.6 * lag, -.04 * lag, .04 * lag);
+    this.sway.x += (ox - this.sway.x) * Math.min(1, dt * 9 / lag);
+    this.sway.y += (oy - this.sway.y) * Math.min(1, dt * 9 / lag);
+    // 走路摆动：重枪摆得慢而沉，轻的近战碎步明显
     const moving = st.onGround && st.speed > .5;
     this.bobK += (((moving ? Math.min(1, st.speed / 6) : 0)) - this.bobK) * Math.min(1, dt * 6);
-    this.bobT += dt * (5 + st.speed * 1.2) * (moving ? 1 : .3);
-    const h = Math.sin(this.bobT) * .011 * this.bobK;
-    const v = -Math.abs(Math.cos(this.bobT)) * .009 * this.bobK;
-    const idle = Math.sin(this.t * 1.6) * .0018;
+    this.bobT += dt * (5 + st.speed * 1.2 * (2 - lag)) * (moving ? 1 : .3);
+    const h = Math.sin(this.bobT) * .011 * this.bobK / lag;
+    const v = -Math.abs(Math.cos(this.bobT)) * .009 * this.bobK / lag;
+    const idle = Math.sin(this.t * 1.6) * .0018 * lag;
     this.land *= Math.exp(-dt * 8);
     this.drawT = Math.min(1, this.drawT + dt / this.drawDur);
     const f = 1 - ease(this.drawT);

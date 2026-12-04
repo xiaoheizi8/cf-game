@@ -169,6 +169,58 @@ export function buildPyramid(scene: THREE.Scene, world: World): Pyramid {
     solid(Math.cos(a) * r, 0, Math.sin(a) * r, 1.6, 1.1, 1.6, i % 3 ? 'metal' : 'wood');
   }
 
+  // ---------- 立面细节：浮雕板 / 壁龛 / 破柱 / 沙堆 ----------
+  /** 只进几何桶、不进碰撞体的装饰件（沙堆这类踩上去应该像平地） */
+  const decor = (g: THREE.BufferGeometry, mat: keyof typeof mats) => { (buckets[mat] ||= []).push(g); };
+
+  // 四面高墙内侧各贴一排浮雕板：以前整面墙就是一张平贴图，走近了非常空
+  for (const dir of [1, -1]) {
+    for (let i = -3; i <= 3; i++) {
+      const off = i * 12;
+      // 南北墙（z = ±WALL，内侧面 ±(WALL-1.5)）
+      solid(off, 2.2, dir * (WALL - 1.45), 6.4, 3.4, .3, 'dark', false);
+      solid(off, 1.6, dir * (WALL - 1.45), 4.2, .5, .42, 'stone', false);
+      // 东西墙（x = ±WALL）
+      solid(dir * (WALL - 1.45), 2.2, off, .3, 3.4, 6.4, 'dark', false);
+      solid(dir * (WALL - 1.45), 1.6, off, .42, .5, 4.2, 'stone', false);
+    }
+  }
+  // 塔身四层的立面上挖壁龛（凹进去的暗板），给侧墙一点节奏
+  for (let i = 0; i < 3; i++) {
+    const s = base - i * shrink, h = s / 2, y = i * th + th * .45;
+    for (const dir of [1, -1]) for (let k = -1; k <= 1; k++) {
+      solid(k * (s / 3.4), y, dir * (h + .02), 2.1, 1.5, .26, 'dark', false);
+    }
+  }
+  // 中庭四角 + 墙根的断柱：柱子给碰撞体（方柱，AABB 世界够用），
+  // 但位置必须躲开塔基（34×34 整圈一层是实心的，柱子放进去等于埋进砖堆）、
+  // 楼梯井和出生点，也不会把 nav 切成孤岛。
+  for (const [x, z, hh] of [
+    [-21, 21, 2.6], [21, 13, 3.4], [-21, -13, 3.1], [21, -21, 1.9],
+    [-38, 30, 2.2], [38, -30, 2.8], [-34, -38, 1.6], [30, 38, 2.4]
+  ] as const) {
+    const g = new THREE.CylinderGeometry(.5, .6, hh, 8);
+    g.translate(x, hh / 2, z);
+    decor(g, 'stone');
+    world.box(x, hh / 2, z, 1.1, hh, 1.1, 'stone');
+    const cap = new THREE.BoxGeometry(1.45, .28, 1.45);
+    cap.translate(x, hh + .14, z);
+    decor(cap, 'dark');
+    // 柱脚碎石
+    const rub = new THREE.BoxGeometry(1.9, .22, 1.5);
+    rub.translate(x + .5, .11, z - .4);
+    decor(rub, 'dark');
+  }
+  // 墙根沙堆：非碰撞，跑过去就是平地，但视觉上把「墙直接插在沙上」接顺了
+  for (let i = 0; i < 26; i++) {
+    const a = i / 26 * Math.PI * 2;
+    const r = 42.4 + (i % 3) * .5;
+    const g = new THREE.BoxGeometry(5 + (i % 4), .5, 3.4);
+    g.rotateY(a);
+    g.translate(Math.cos(a) * r, .1, Math.sin(a) * r);
+    decor(g, 'sand');
+  }
+
   // ---------- 合并静态几何 ----------
   for (const k in buckets) {
     const merged = mergeGeometries(buckets[k], false);
@@ -195,6 +247,13 @@ export function buildPyramid(scene: THREE.Scene, world: World): Pyramid {
     const stick = new THREE.Mesh(new THREE.CylinderGeometry(.06, .06, 1.1, 5), mats.metal);
     stick.position.set(x, y - .7, z);
     group.add(stick);
+    // 火盆：原来只有一根棍顶着一团火，像棒棒糖，加个铜盆和背撑才站得住
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(.3, .14, .3, 8), mats.metal);
+    bowl.position.set(x, y - .18, z);
+    group.add(bowl);
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(.12, .12, .7), mats.metal);
+    brace.position.set(x, y - .55, z > 0 ? z - .3 : z + .3);
+    group.add(brace);
   }
 
   // ---------- 天空 / 光 ----------

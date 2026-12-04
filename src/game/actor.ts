@@ -170,6 +170,17 @@ export class Actor {
     return this.guns[this.slot];
   }
 
+  /**
+   * 携行重量对机动性的影响。以步枪 3.0kg 为基准（基准即原手感，不动平衡），
+   * 近战最轻所以更快，重狙 / 加特林明显拖慢。
+   * 幽灵的爪是身体的一部分、不是背着的装备，所以不计重——
+   * 否则三种形态的速度曲线会被悄悄改掉。
+   */
+  spMul() {
+    if (!SOLDIER[this.fx]) return 1;
+    return THREE.MathUtils.clamp(1 - (this.def.weight - 3) * .05, .7, 1.1);
+  }
+
   load(ids: string[]) {
     this.guns = ids.map(i => new Gun(i));
     this.slot = 0;
@@ -213,7 +224,8 @@ export class Actor {
   /** 位移积分：愿望方向 + 重力 + 跳跃 */
   step(dt: number, wish: THREE.Vector3, world: World, jump: boolean) {
     const f = FX[this.fx];
-    const sp = f.speed * (1 - this.slow) * (this.crouch ? .48 : 1);
+    const wm = this.spMul();
+    const sp = f.speed * wm * (1 - this.slow) * (this.crouch ? .48 : 1);
     const acc = this.onGround ? 34 : 9;
     const w = wish.clone();
     if (w.lengthSq() > 1) w.normalize();
@@ -232,7 +244,8 @@ export class Actor {
       }
     }
     if (jump && this.onGround) {
-      this.vel.y = f.jump;
+      // 重枪抬不起腿：跳跃初速随重量衰减，但保留 86% 下限免得重狙跳不起来
+      this.vel.y = f.jump * (0.86 + .14 * wm);
       this.onGround = false;
     }
     this.vel.y -= 19 * dt;

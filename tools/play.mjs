@@ -660,6 +660,15 @@ const T_INJECT = () => {
   ok('P2 AI 有目标时持续机动（中位真实速度 ≥2m/s）', mob.n > 100 && mob.med >= 2, JSON.stringify([mob.n, mob.med, mob.p10]));
   ok('P2 没有 AI 长时间嵌在几何体里', mob.embedMax < 1.5, 'embedMax=' + mob.embedMax + 's');
 
+  // P2 是 30 秒真模拟，人类阵营可能真的被灭完。有了提前结算之后 finish() 会留下
+  // 一个 1250ms 的 onOver 定时器，不把它落地并开新局，就会砸在下一段 Q 的结算界面上
+  // （症状是 Q 明明判了人类胜，标题却读到「幽灵胜利」）。
+  if (await p.evaluate(() => window.__g.game.phase === 'over')) {
+    await p.waitForFunction(() => window.__g.screen === 'end', null, { timeout: 9000 });
+    await p.click('#btnAgain');
+    await p.waitForTimeout(700);
+  }
+
   // Q 结算：人类胜利
   const endH = await p.evaluate(() => {
     const m = window.__g.game;
@@ -1402,7 +1411,95 @@ const T_INJECT = () => {
   ok('U 换弹时枪模翻转/位移（不是静止方块）', vmt.moved, JSON.stringify([vmt.idle, vmt.mid]));
   ok('U 切枪换模型并重放上膛动作', vmt.before !== vmt.after && vmt.drew, JSON.stringify([vmt.before, vmt.after, vmt.drew]));
 
+  // ---- 属性 / 负重 / 特效分配 ----
+  const stat = await bt.evaluate(() => {
+    const m = window.__g.game, a = m.local;
+    a.alive = true; a.hp = 100; a.faction = 'human'; a.setFx('human');
+    const mul = {};
+    for (const id of ['knife', 'machete', 'deagle', 'mp5', 'm4a1', 'ak47', 'awm', 'barrett', 'm134']) {
+      a.load([id]); a.slot = 0; mul[id] = +a.spMul().toFixed(3);
+    }
+    // 实测末速度：真跑 40 步，不读公式
+    const run = (id) => {
+      a.load([id]); a.slot = 0;
+      a.pos.set(0, m.nav.groundAt(0, 0, 0) + .05, 0);
+      a.vel.set(0, 0, 0); a.onGround = true; a.crouch = false; a.slow = 0;
+      const wish = a.forward(new (m.tmp.constructor)(0, 0, 0));
+      for (let i = 0; i < 40; i++) a.step(1 / 60, wish, m.world, false);
+      return +a.speedNow.toFixed(2);
+    };
+    const r = { knife: run('knife'), m4: run('m4a1'), awm: run('awm'), bar: run('barrett') };
+    const draw = {};
+    for (const id of ['knife', 'm4a1', 'barrett']) {
+      a.load([id]); a.slot = 0; m.pickViewModel(true);
+      draw[id] = +m.vm.drawDur.toFixed(3);
+      m.vm.drawT = 1;
+    }
+    if (m.phase !== 'infect') m.beginInfection();
+    const g = m.actors.find(x => x.faction === 'ghost' && x.fx !== 'human');
+    if (g) g.load(['claw']);
+    const out = { mul, run: r, draw, ghostMul: g ? +g.spMul().toFixed(3) : null, ghostW: g ? g.def.weight : null };
+    a.load(['m4a1', 'deagle', 'knife', 'he']); a.slot = 0;
+    return out;
+  });
+  ok('V 负重单调：近战最轻最快、重狙最慢、加特林封顶',
+    stat.mul.knife > stat.mul.m4a1 && stat.mul.m4a1 > stat.mul.awm && stat.mul.awm > stat.mul.barrett && stat.mul.barrett === stat.mul.m134,
+    JSON.stringify(stat.mul));
+  ok('V 实测末速度随负重下降（军刀比 M4 快 0.3m/s 以上）',
+    stat.run.knife > stat.run.m4 + .3 && stat.run.m4 > stat.run.awm && stat.run.bar < stat.run.knife - 1.8 && stat.run.bar <= 3.7,
+    JSON.stringify(stat.run));
+  ok('V 拔枪时间随负重走（军刀一闪、巴雷特举不利索）',
+    stat.draw.barrett > stat.draw.knife * 2, JSON.stringify(stat.draw));
+  ok('V 幽灵的爪不计负重（形态速度曲线不被偷偷改掉）',
+    stat.ghostMul === 1 && stat.ghostW < 1, JSON.stringify([stat.ghostMul, stat.ghostW]));
+
+  const fx = await bt.evaluate(() => {
+    const m = window.__g.game, a = m.local;
+    const info = m.engine.renderer.info;
+    const geo0 = info.memory.geometries;
+    let t = m.actors.find(x => x.faction === 'ghost' && x.alive);
+    if (!t) { m.convert(m.actors[2], null, 'ghost'); t = m.actors[2]; }
+    t.alive = true; t.maxHp = 999999; t.hp = 999999;
+    a.load(['mp5']); a.slot = 0; a.guns[0].mag = 999; a.guns[0].reserve = 999;
+    a.yaw = Math.atan2(-(t.pos.x - a.pos.x), -(t.pos.z - a.pos.z));
+    const kinds = {};
+    for (let i = 0; i < 30; i++) {
+      a.gun.next = 0; a.nextShot = 0;
+      m.hitscan(a);
+      for (const q of m.parts) kinds[q.kind] = (kinds[q.kind] || 0) + 1;
+      m.update(1 / 60);
+    }
+    for (let i = 0; i < 150; i++) m.update(1 / 60);
+    const leaked = info.memory.geometries - geo0;
+    const tr = {};
+    for (const id of ['mp5', 'awm']) {
+      a.load([id]); a.slot = 0; a.guns[0].mag = 999; a.guns[0].reserve = 999;
+      a.gun.next = 0; a.nextShot = 0;
+      m.hitscan(a);
+      tr[id] = { max: +Math.max(...m.tracers.map(x => x.max), 0).toFixed(3), n: m.tracers.length };
+      for (let i = 0; i < 20; i++) m.update(1 / 60);
+    }
+    a.load(['m4a1', 'deagle', 'knife', 'he']); a.slot = 0;
+    return { spark: kinds.spark || 0, puff: kinds.puff || 0, leaked, tr };
+  });
+  ok('V 命中特效带火星，且特效几何零泄漏（不再每发新建再 dispose）',
+    fx.spark > 20 && fx.puff > 5 && fx.leaked <= 0, JSON.stringify(fx));
+  ok('V 狙击曳光比冲锋枪更长（弹种分档）', fx.tr.awm.max > fx.tr.mp5.max, JSON.stringify(fx.tr));
+
+  const scene = await bt.evaluate(() => {
+    const m = window.__g.game;
+    // 注意取开放点要在塔基之外：金字塔一层是 34×34 整圈实心，
+    // 第一版断言把“空旷参照点”放在了 (-15,12)，结果读到的是一层砖堆。
+    return {
+      pillar: m.world.blocked(-21, 1.2, 21, .2, 1.2, -1e9),
+      open: m.world.blocked(-21, 1.2, 25, .2, 1.2, -1e9),
+      path: (m.nav.path(-26, 24, -26, -24, 1.05) || []).length
+    };
+  });
+  ok('V 断柱是实体但不切断通路', scene.pillar && !scene.open && scene.path > 3, JSON.stringify(scene));
+
   // ---- 猎手觉醒演出 ----
+
   const wake = await bt.evaluate(() => {
     const m = window.__g.game, h = m.local;
     m.pendingConvert = null;

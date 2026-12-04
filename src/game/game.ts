@@ -37,8 +37,8 @@ const DIFF: Record<string, { spread: number; react: number; dmg: number; acc: nu
 
 interface Crate { mesh: THREE.Mesh; ring: THREE.Mesh; light: THREE.PointLight; spot: Spot; taken: boolean; hold: number; }
 interface Nade { mesh: THREE.Mesh; vel: THREE.Vector3; fuse: number; owner: number; }
-interface Part { mesh: THREE.Object3D; ttl: number; max: number; kind: string; vel?: THREE.Vector3; }
-interface Tracer { line: THREE.Line; ttl: number; }
+interface Part { mesh: THREE.Object3D; ttl: number; max: number; kind: string; vel?: THREE.Vector3; shared?: boolean; base?: number; }
+interface Tracer { line: THREE.Line; ttl: number; max: number; }
 
 export class Game {
   cfg: GameCfg = { mode: 'bio', team: 'human', size: 8, diff: 'normal', round: 180, limit: 30 };
@@ -776,24 +776,28 @@ export class Game {
         }
       }
       const end = origin.clone().addScaledVector(dir, bestT);
+      // 霰弹每一粒都画曳光，但命中特效只算一次，不然一发喷子糊出 9 朵烟
+      const once = d.type !== 'shotgun' || p === d.pellets - 1;
       if (bestA) {
         const dmg = g.damageAt(bestT) * (part === 'head' ? d.headMul : part === 'legs' ? d.legMul : 1);
         const k = this.damage(bestA, dmg, shooter, d, part);
         anyHit = true;
         killed = killed || k;
-        this.puff(end, GLOW[bestA.fx], .5);
+        if (once) this.impact(end, dir.clone().negate(), GLOW[bestA.fx], this.hitPower(d), false);
         if (shooter.isLocal) {
           this.hud.hit(killed);
           this.audio.hit();
           if (killed) this.audio.kill();
         }
-      } else if (wall) {
-        this.puff(end, 0xffd9a0, .35);
+      } else if (wall && once) {
+        this.impact(end, dir.clone().negate(), 0, this.hitPower(d), true);
       }
-      if (d.type !== 'shotgun' || p === d.pellets - 1) this.tracer(origin, end, shooter.isLocal ? .9 : .5);
+      if (once || d.type === 'shotgun') this.tracer(origin, end, (shooter.isLocal ? .9 : .5) * (d.type === 'shotgun' ? .45 : 1), d);
     }
     if (!shooter.isLocal) shooter.nextShot = now + g.interval() * (1 + Math.random());
     else this.vm.fire();
+    // 越重的枪后坐越压手：用携行重量给一个镜头抖动，AWM 和 MP5 手感立刻分开
+    if (shooter.isLocal) this.shake = Math.max(this.shake, Math.min(.3, d.weight * .02));
     if (anyHit && shooter.isLocal) this.hud.vignette(.12);
     if (killed && shooter.isLocal) shooter.score += 120;
   }
@@ -826,7 +830,8 @@ export class Game {
     const end = origin.clone().addScaledVector(dir, Math.min(bt, d.meleeRange));
     if (this.cfg.mode === 'bio' && d.infect && hit.faction === 'human') {
       this.clawFx(a, dir, end);
-      this.puff(end, 0x7ee36a, .8);
+      // 感染命中：绿雾之外还要有血花，不然抓上去像刷了一层漆
+      this.impact(end, dir.clone().negate(), 0x7ee36a, 1.15, false);
       this.burstFx(end, 0x7ee36a, .55);
       if (hit.fx === 'hero') {
         this.damage(hit, d.dmg, a, d, 'melee');
@@ -836,7 +841,7 @@ export class Game {
     } else {
       this.clawFx(a, dir, end);
       const k = this.damage(hit, d.dmg * (hit.fx === 'ghost' && !d.slay ? .55 : 1), a, d, 'melee');
-      this.puff(end, d.slay ? 0xffd25a : 0xff6a5a, .8);
+      this.impact(end, dir.clone().negate(), d.slay ? 0xffd25a : 0xff6a5a, this.hitPower(d), false);
       // 命中反馈：受击者明显后仰
       const kb = this.tmp.copy(hit.pos).sub(a.pos).setY(0).normalize().multiplyScalar(d.slay ? 2.2 : 1.5);
       hit.vel.x += kb.x;
@@ -1086,27 +1091,84 @@ export class Game {
     if (this.local.pos.distanceTo(pos) < 12) this.shake = Math.min(1.2, this.shake + .9);
   }
 
-  private tracer(a: THREE.Vector3, b: THREE.Vector3, op: number) {
-    const geo = new THREE.BufferGeometry().setFromPoints([a, b]);
-    const mat = this.tracerMat.clone();
-    mat.opacity = op;
-    const l = new THREE.Line(geo, mat);
-    this.engine.scene.add(l);
-    this.tracers.push({ line: l, ttl: .085 });
+  /**
+   * 曳光弹。弹种不同：狙击是橙红粗光条（画两条并偏一点当厚度，WebGL 的
+   * lineWidth 不可靠），冲锋枪细而白，霰弹每一粒都各画一条。
+   */
+  private tracer(a: THREE.Vector3, b: THREE.Vector3, op: number, d?: WDef) {
+    const type = d?.type;
+    const col = type === 'sniper' ? 0xff8a3a : type === 'mg' ? 0xffb060 : type === 'smg' ? 0xfff2c0 : 0xffd07a;
+    const ttl = type === 'sniper' ? .14 : type === 'mg' ? .1 : .085;
+    const offs: number[] = type === 'sniper' || type === 'mg' ? [-.018, .018] : [0];
+    for (const o of offs) {
+      const p1 = a.clone(), p2 = b.clone();
+      if (o) {
+        const side = new THREE.Vector3(b.z - a.z, 0, -(b.x - a.x));
+        if (side.lengthSq() < 1e-6) side.set(1, 0, 0); else side.normalize().multiplyScalar(o);
+        p1.add(side); p2.add(side);
+      }
+      const geo = new THREE.BufferGeometry().setFromPoints([p1, p2]);
+      const mat = this.tracerMat.clone();
+      mat.color.setHex(col);
+      mat.opacity = op;
+      const l = new THREE.Line(geo, mat);
+      this.engine.scene.add(l);
+      this.tracers.push({ line: l, ttl, max: ttl });
+    }
   }
 
+  /**
+   * 特效单位几何：命中火星 / 血雾 / 爆点是每发都要的东西，
+   * 以前每次 new SphereGeometry 再 dispose，连射时几十次分配全落在帧里。
+   * 现在共享一份，靠 mesh.scale 表达大小（Part.shared 告诉 updateFx 别释放它）。
+   */
+  private geoPuff = new THREE.SphereGeometry(.16, 6, 6);
+  private geoBurst = new THREE.SphereGeometry(.3, 10, 10);
+  private geoSpark = new THREE.BoxGeometry(.03, .03, .16);
+
   private puff(p: THREE.Vector3, col: number, s: number) {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(s * .16, 6, 6), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: .85 }));
+    const m = new THREE.Mesh(this.geoPuff, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: .85 }));
     m.position.copy(p);
+    m.scale.setScalar(s);
     this.engine.scene.add(m);
-    this.parts.push({ mesh: m, ttl: .24, max: .24, kind: 'puff' });
+    this.parts.push({ mesh: m, ttl: .24, max: .24, kind: 'puff', shared: true, base: s });
   }
 
   private burstFx(p: THREE.Vector3, col: number, s: number) {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(.3, 10, 10), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: .8, blending: THREE.AdditiveBlending }));
+    const m = new THREE.Mesh(this.geoBurst, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: .8, blending: THREE.AdditiveBlending }));
     m.position.copy(p);
     this.engine.scene.add(m);
-    this.parts.push({ mesh: m, ttl: .62, max: .62, kind: 'burst', vel: new THREE.Vector3(s, s, s) });
+    this.parts.push({ mesh: m, ttl: .62, max: .62, kind: 'burst', vel: new THREE.Vector3(s, s, s), shared: true });
+  }
+
+  /** 火星：细长条顺着初速飞，带重力，落地就消失 */
+  private spark(p: THREE.Vector3, vel: THREE.Vector3, col: number, ttl: number) {
+    const m = new THREE.Mesh(this.geoSpark, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: .95, blending: THREE.AdditiveBlending }));
+    m.position.copy(p);
+    m.lookAt(p.clone().add(vel));
+    this.engine.scene.add(m);
+    this.parts.push({ mesh: m, ttl, max: ttl, kind: 'spark', vel, shared: true });
+  }
+
+  /** 单发伤害分档：手枪和巴雷特不该冒同一种烟 */
+  private hitPower(d: WDef) {
+    return THREE.MathUtils.clamp(d.dmg / 42, .55, 2.4);
+  }
+
+  /**
+   * 弹着点特效。墙体 = 白热火星 + 少量灰尘，肉体 = 阵营色血雾 + 少量火星；
+   * 威力越大火星越多、越大。n 是背离表面的方向（没有就按弹道反推）。
+   */
+  private impact(p: THREE.Vector3, n: THREE.Vector3, col: number, pow: number, wall: boolean) {
+    this.puff(p, wall ? 0xffd9a0 : col, pow * (wall ? .5 : .8));
+    const cnt = Math.min(9, (wall ? 2 : 1) + Math.round(pow * (wall ? 3 : 2)));
+    for (let i = 0; i < cnt; i++) {
+      const v = n.clone().multiplyScalar(1.4 + Math.random() * 2.2 * pow);
+      v.x += (Math.random() - .5) * 2.8;
+      v.y = Math.abs(v.y) * .6 + Math.random() * 2.2;
+      v.z += (Math.random() - .5) * 2.8;
+      this.spark(p.clone().addScaledVector(n, .05), v, wall ? 0xffc26a : 0xff7a4a, .2 + pow * .11);
+    }
   }
 
   /** 挥击弧光：身体摆臂由 swingT 驱动，这里画世界里的爪痕/刀光（第一人称也要看得见） */
@@ -1126,7 +1188,7 @@ export class Game {
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const t = this.tracers[i];
       t.ttl -= dt;
-      (t.line.material as THREE.LineBasicMaterial).opacity = Math.max(0, t.ttl / .085);
+      (t.line.material as THREE.LineBasicMaterial).opacity = Math.max(0, t.ttl / t.max);
       if (t.ttl <= 0) {
         this.engine.scene.remove(t.line);
         t.line.geometry.dispose();
@@ -1140,10 +1202,15 @@ export class Game {
       const mm = (p.mesh as THREE.Mesh).material as THREE.MeshBasicMaterial;
       mm.opacity = k * .85;
       if (p.kind === 'burst') p.mesh.scale.setScalar(1 + (1 - k) * 4);
-      if (p.kind === 'puff') p.mesh.scale.setScalar(1 + (1 - k) * 1.6);
+      if (p.kind === 'puff') p.mesh.scale.setScalar((p.base ?? 1) * (1 + (1 - k) * 1.6));
+      if (p.kind === 'spark' && p.vel) {
+        p.vel.y -= 11 * dt;                       // 火星往下掉，拖出的短条自己会转向
+        p.mesh.position.addScaledVector(p.vel, dt);
+        p.mesh.scale.setScalar(Math.max(.2, k * 1.3));
+      }
       if (p.ttl <= 0) {
         this.engine.scene.remove(p.mesh);
-        (p.mesh as THREE.Mesh).geometry.dispose();
+        if (!p.shared) (p.mesh as THREE.Mesh).geometry.dispose();
         mm.dispose();
         this.parts.splice(i, 1);
       }
@@ -1308,7 +1375,8 @@ export class Game {
     else a.guns.push(g);
     a.slot = a.guns.indexOf(g);
     this.pickViewModel(true);
-    return d.name;
+    // 把负重规则直接写在拾取提示里，玩家才知道重狙为什么会跑不动
+    return `${d.name}（${d.weight.toFixed(1)}kg · 机动 ${Math.round(a.spMul() * 100)}%）`;
   }
 
   // ---------------------------------------------------------------- AI
@@ -1629,7 +1697,10 @@ export class Game {
     const d = a.gun.def;
     if (!force && d.id === this.vmGun) return;
     this.vmGun = d.id;
-    this.vm.equip(d.id, force ? .35 : d.type === 'melee' ? .3 : .5);
+    // 拔枪/切枪时间随携行重量走：军刀 .22s 一闪而过，巴雷特 .95s 举都举不利索。
+    // 系数在 3.1kg（M4A1）处正好等于 1，所以步枪手感与之前完全一致。
+    const dur = (force ? .35 : d.type === 'melee' ? .3 : .5) * (.72 + d.weight * .09);
+    this.vm.equip(d.id, dur);
     this.vm.setTeam(a.faction);
   }
 
@@ -1741,7 +1812,8 @@ export class Game {
         crouch: a.crouch,
         ads: a.gun.def.ads && !a.scoped ? this.adsK : 0,
         lookDX: Math.abs(dYaw) < .2 ? dYaw : 0,
-        lookDY: Math.abs(dPitch) < .2 ? dPitch : 0
+        lookDY: Math.abs(dPitch) < .2 ? dPitch : 0,
+        weight: a.spMul()
       });
     }
     cam.position.x += (Math.random() - .5) * sh;
