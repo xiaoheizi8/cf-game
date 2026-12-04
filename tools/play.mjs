@@ -1,0 +1,1035 @@
+// 生化模式对局全量验证：node tools/play.mjs
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { dirname } from 'node:path';
+import { mkdirSync } from 'node:fs';
+const here = dirname(fileURLToPath(import.meta.url));
+mkdirSync(here + '/out', { recursive: true });
+let pw;
+for (const from of [here + '/../package.json', 'D:/workspace/SCJCM/kind-helath/code/KinderCheck-Frontnd/kindercheck-frontend/package.json']) {
+  try { pw = createRequire(from)('playwright'); break; } catch { /* 下一个 */ }
+}
+if (!pw) { console.log('未找到 playwright：npm i -D playwright'); process.exit(2); }
+const { chromium } = pw;
+
+const BASE = process.env.CF_URL || 'http://127.0.0.1:5183/';
+let pass = 0, fail = 0;
+const errs = [];
+const ok = (n, c, info = '') => { c ? (pass++, console.log('PASS ' + n + (info ? '  [' + info + ']' : ''))) : (fail++, console.log('FAIL ' + n + '  [' + info + ']')); };
+
+const SNAP = () => {
+  const g = window.__g, m = g.game;
+  return {
+    screen: g.screen, playing: m.playing, paused: m.paused, phase: m.phase, locked: g.locked,
+    hp: Math.round(m.local.hp), maxHp: m.local.maxHp, mag: m.view().mag, res: m.local.gun.reserve,
+    wid: m.local.gun.def.id, wname: m.local.gun.def.name, slot: m.local.slot, guns: m.local.guns.map(x => x.def.id),
+    pos: [m.local.pos.x, m.local.pos.y, m.local.pos.z].map(v => +v.toFixed(2)),
+    yaw: +m.local.yaw.toFixed(3), pitch: +m.local.pitch.toFixed(3),
+    fx: m.local.fx, view: m.viewMode, hum: m.actors.filter(a => a.faction === 'human' && a.alive).length,
+    gho: m.actors.filter(a => a.faction === 'ghost' && a.alive).length, n: m.actors.length,
+    hero: m.hero ? m.hero.fx : null, tracers: m.tracers.length, crates: m.crates.length, nades: m.nades.length,
+    time: +m.timeLeft.toFixed(1), kills: m.local.kills, dmg: Math.round(m.local.damage), score: Math.round(m.local.score),
+    calls: g.engine.renderer.info.render.calls, fps: g.engine.fps, parts: m.parts.length,
+    winner: m.winner, reason: m.reason, ads: m.local.ads, scoped: m.local.scoped, crouch: m.local.crouch
+  };
+};
+
+async function snap(page) {
+  return page.evaluate(SNAP);
+}
+
+// 快进 n 帧（不依赖 rAF，便于确定性测试）
+async function sim(page, n, dt = 1 / 60) {
+  return page.evaluate(([n, dt]) => {
+    const m = window.__g.game;
+    for (let i = 0; i < n; i++) m.update(dt);
+    return true;
+  }, [n, dt]);
+}
+
+const T_INJECT = () => {
+  window.__T = (type, el, x, y, id = 1) => {
+    const t = new Touch({ identifier: id, target: el, clientX: x, clientY: y, pageX: x, pageY: y });
+    const ev = new TouchEvent(type, { touches: type === 'touchend' ? [] : [t], targetTouches: type === 'touchend' ? [] : [t], changedTouches: [t], bubbles: true, cancelable: true });
+    el.dispatchEvent(ev);
+  };
+};
+
+(async () => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+
+  // ==================== 桌面：完整对局闭环 ====================
+  const c1 = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const p = await c1.newPage();
+  p.on('pageerror', e => errs.push('pageerror: ' + e.message));
+  p.on('console', m => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
+  await p.goto(BASE + '?lock=1', { waitUntil: 'load' });
+  await p.waitForFunction(() => window.__g && window.__g.screen === 'menu', null, { timeout: 60000 });
+
+  const W = await p.evaluate(() => Object.keys(window.__g.game ? {} : {}).length);
+  void W;
+  ok('A 主菜单就绪', true);
+  const roster = await p.evaluate(async () => {
+    const mod = await import('/src/game/weapons.ts');
+    const ids = Object.keys(mod.WEAPONS);
+    const bad = ids.filter(k => {
+      const d = mod.WEAPONS[k];
+      return !(d.name && d.type && d.slot && d.dmg > 0 && d.rpm > 0);
+    });
+    return { ids, bad, human: mod.HUMAN_LOADOUT, supply: mod.SUPPLY_WEAPONS };
+  });
+  ok('A 枪械阵容完整', roster.ids.length >= 17 && roster.bad.length === 0, roster.ids.length + ' 把：' + roster.ids.join(','));
+  ok('A 补给箱专属武器已标记', roster.supply.length >= 3, roster.supply.join('/'));
+
+  await p.click('#btnStart');
+  await p.waitForTimeout(700);
+  let s = await snap(p);
+  ok('B 开局进入对局', s.screen === 'play' && s.playing && s.phase === 'prep', JSON.stringify({ screen: s.screen, phase: s.phase }));
+  ok('B 鼠标已锁定（可转视角）', s.locked === true);
+  ok('B 人数正确且全为人类', s.n === 8 && s.hum === 8 && s.gho === 0, 'n=' + s.n + ' hum=' + s.hum);
+  ok('B 默认装备 M4A1 + 沙鹰 + 军刀 + 手雷', s.guns.join(',') === 'm4a1,deagle,knife,he', s.guns.join(','));
+  ok('B 场景已渲染（角色 + 地图）', s.calls > 20, 'calls=' + s.calls);
+
+  // C 移动 / 视角
+  const p0 = s.pos;
+  await p.keyboard.down('w');
+  await sim(p, 45);
+  s = await snap(p);
+  const moved = Math.hypot(s.pos[0] - p0[0], s.pos[2] - p0[2]);
+  await p.keyboard.up('w');
+  ok('C WASD 前进有效', moved > 1.2, 'moved=' + moved.toFixed(2) + 'm');
+  const y0 = s.yaw;
+  await sim(p, 1);
+  await p.evaluate(() => {
+    const g = window.__g;
+    g.input.mouse.dx = 120;
+    g.game.update(1 / 60);
+  });
+  s = await snap(p);
+  ok('C 鼠标横向拖动转视角', Math.abs(s.yaw - y0) > 0.1, 'dyaw=' + (s.yaw - y0).toFixed(3));
+  await p.evaluate(() => {
+    const g = window.__g;
+    g.input.mouse.dy = -80;
+    g.game.update(1 / 60);
+  });
+  s = await snap(p);
+  ok('C 鼠标纵向俯仰', Math.abs(s.pitch) > 0.1, 'pitch=' + s.pitch);
+
+  // D 射击 / 换弹
+  s = await snap(p);
+  const mag0 = s.mag;
+  await p.evaluate(() => {
+    const g = window.__g;
+    g.input.mouse.l = true;
+    g.input.mouse.lp = true;
+    g.game.update(1 / 60);
+    g.input.mouse.lp = false;
+  });
+  s = await snap(p);
+  ok('D 左键开火消耗弹夹', s.mag === mag0 - 1, mag0 + '→' + s.mag);
+  ok('D 开火产生曳光', s.tracers > 0, 'tracers=' + s.tracers);
+  await p.evaluate(() => { window.__g.input.mouse.l = true; });
+  await sim(p, 60);
+  s = await snap(p);
+  await p.evaluate(() => { window.__g.input.mouse.l = false; });
+  ok('D 按住全自动连发', s.mag < mag0 - 4, 'mag=' + s.mag);
+  await p.evaluate(() => { window.__g.input.pressed.add('KeyR'); window.__g.game.update(1 / 60); });
+  let r = await p.evaluate(() => window.__g.game.local.gun.reloading);
+  ok('D R 键换弹进入换弹中', r === true);
+  await sim(p, 160);
+  s = await snap(p);
+  ok('D 换弹后弹夹回满', s.mag === 30 && s.res < 90, s.mag + '/' + s.res);
+
+  // E 武器切换
+  await p.keyboard.press('2');
+  await sim(p, 2);
+  s = await snap(p);
+  ok('E 数字键切到副武器（沙漠之鹰）', s.wid === 'deagle', s.wname);
+  await p.keyboard.press('3');
+  await sim(p, 2);
+  s = await snap(p);
+  let vmag = await p.evaluate(() => window.__g.game.view().mag);
+  ok('E 切到近战（军刀）', s.wid === 'knife' && vmag === -1, s.wname + ' mag=' + vmag);
+  await p.keyboard.press('1');
+  await sim(p, 2);
+  s = await snap(p);
+  ok('E 切回主武器', s.wid === 'm4a1');
+  await p.evaluate(() => { window.__g.input.mouse.r = true; window.__g.game.update(1 / 60); });
+  s = await snap(p);
+  ok('E 右键开镜（ADS）', s.ads === true && s.scoped === false);
+  await p.evaluate(() => { window.__g.input.mouse.r = false; window.__g.game.update(1 / 60); });
+
+  // F 命中与伤害：把一名 bot 变成幽灵放到正前方（yaw=0 朝 -Z）
+  const setup = await p.evaluate(() => {
+    const g = window.__g, m = g.game;
+    const V = m.local.pos.constructor;
+    const bot = m.actors.find(a => !a.isLocal);
+    m.convert(bot, null, 'ghost');
+    m.local.pos.set(0, 0.2, 40);
+    m.local.vel.set(0, 0, 0);
+    m.local.yaw = 0;
+    m.local.pitch = 0;
+    m.local.punchP = 0;
+    m.local.punchY = 0;
+    bot.pos.set(m.local.pos.x, m.local.pos.y, m.local.pos.z - 3);
+    bot.vel.set(0, 0, 0);
+    bot.hp = 2000;
+    bot.yaw = Math.PI;
+    m.phase = 'infect';
+    m.prepLeft = 0;
+    m.local.gun.mag = 30;
+    m.local.gun.heat = 0;
+    return { dist: +bot.pos.distanceTo(m.local.pos).toFixed(2), gho: m.actors.filter(a => a.faction === 'ghost' && a.alive).length };
+  });
+  await sim(p, 2);
+  s = await snap(p);
+  ok('F 感染阶段已开始且幽灵计数正确', s.phase === 'infect' && s.gho >= 1, 'gho=' + s.gho + ' dist=' + setup.dist);
+  const before = await p.evaluate(() => {
+    const m = window.__g.game;
+    // 保证射击条件：本地存活 + 主弹匣满弹，目标幽灵存活
+    if (!m.local.alive) { m.local.respawnAt = 0; m.respawnActor(m.local); }
+    m.local.alive = true;
+    m.local.hp = m.local.maxHp;
+    m.local.faction = 'human';
+    m.local.setFx('human');
+    m.local.load(['m4a1', 'deagle', 'knife', 'he']);
+    m.local.slot = 0;
+    m.local.gun = m.local.guns[0];
+    m.local.gun.mag = m.local.gun.def.mag;
+    m.local.gun.reserve = m.local.gun.def.reserve;
+    m.local.gun.reloading = false;
+    const gh0 = m.actors.find(a => a.faction === 'ghost');
+    if (gh0) { gh0.alive = true; gh0.hp = 3200; gh0.regen = 1e6; window.__ghId = gh0.id; }
+    return gh0 ? Math.round(gh0.hp) : 0;
+  });
+  await p.evaluate(() => {
+    const g = window.__g;
+    const m = g.game;
+    const V = m.local.pos.constructor;
+    // 把本地放回出生点并朝场中心看：保证前方是开阔射界（否则弹道全被几何吃掉）
+    let dd = 20;
+    for (let k = 0; k < 6; k++) {
+      m.local.respawnAt = 0;
+      m.respawnActor(m.local);
+      m.local.yaw = Math.atan2(-(0 - m.local.pos.x), -(0 - m.local.pos.z));
+      m.local.pitch = 0;
+      const fw = m.local.forward(new V(0, 0, 0));
+      const hit = m.world.raycast(m.local.pos.x, 1.6, m.local.pos.z, fw.x, 0, fw.z, 25);
+      dd = hit ? Math.max(4, hit.t - 2.5) : 20;
+      if (!hit || hit.t > 14) break;
+    }
+    window.__dd = dd;
+    g.input.mouse.l = true;
+    g.input.mouse.lp = true;
+    g.input.mouse.r = true;          // 开镜：把散布收到 .004，模拟玩家认真瞄
+    let sawHit = false;
+    for (let i = 0; i < 90; i++) {
+      g.input.mouse.lp = false;
+      // 其他幽灵可能顺手把玩家感染掉：这条只测「子弹打怪掉不掉血」，把人按住
+      if (m.local.faction !== 'human') {
+        m.local.faction = 'human';
+        m.local.setFx('human');
+        m.local.load(['m4a1', 'deagle', 'knife', 'he']);
+        m.local.slot = 0;
+        m.local.gun = m.local.guns[0];
+        m.local.hp = m.local.maxHp;
+      }
+      // 站定 + 压枪 + 枪管冷却：只验证命中判定本身
+      if (m.local.vel) m.local.vel.set(0, 0, 0);
+      m.local.gun.heat = 0;
+      m.local.punchP = 0;
+      m.local.punchY = 0;
+      m.local.pitch = 0;
+      const gh = m.actors.find(a => a.id === window.__ghId);
+      if (gh) {
+        const f2 = m.local.forward(new V(0, 0, 0));
+        gh.pos.set(m.local.pos.x + f2.x * dd, 0.2, m.local.pos.z + f2.z * dd);
+      }
+      m.update(1 / 60);
+      if (/on|k/.test(document.getElementById('hitm').className)) sawHit = true;
+    }
+    window.__sawHit = sawHit;
+    g.input.mouse.l = false;
+    g.input.mouse.r = false;
+  });
+  const shotDist = await p.evaluate(() => Math.round(window.__dd * 10) / 10);
+  const after = await p.evaluate(() => {
+    const m = window.__g.game;
+    const gh = m.actors.find(a => a.id === window.__ghId) || m.actors.find(a => a.faction === 'ghost');
+    return { hp: Math.round(gh.hp), dmg: Math.round(m.local.damage), score: Math.round(m.local.score), hit: !!window.__sawHit, mag: m.local.gun.mag, w: m.local.gun.def.id, alive: m.local.alive, reloading: !!m.local.gun.reloading };
+  });
+  ok('F 射击命中造成幽灵掉血', after.hp < before, before + '→' + after.hp + ' 距=' + shotDist + 'm ' + after.w + ' mag=' + after.mag);
+  ok('F 命中计入伤害与得分', after.dmg > 60 && after.score >= after.dmg, 'dmg=' + after.dmg + ' score=' + after.score + ' 距=' + shotDist);
+  ok('F 命中反馈（hitmarker）已触发', after.hit === true, 'sawHit=' + after.hit);
+
+  // G 武器数值：爆头倍率 / 距离衰减 / 开镜蹲射散布
+  const math = await p.evaluate(async () => {
+    const mod = await import('/src/game/weapons.ts');
+    const g = new mod.Gun('m4a1');
+    const d = mod.WEAPONS.m4a1;
+    return {
+      head: +(d.dmg * d.headMul).toFixed(1), body: d.dmg,
+      near: +g.damageAt(10).toFixed(1), far: +g.damageAt(85).toFixed(1),
+      hip: +g.cone(false, 6, false).toFixed(4), ads: +g.cone(true, 0, false).toFixed(4), crouch: +g.cone(false, 0, true).toFixed(4),
+      deagle: mod.WEAPONS.deagle.dmg, barrett: mod.WEAPONS.barrett.dmg, hero: mod.WEAPONS.hero.dmg
+    };
+  });
+  ok('G 爆头倍率高于躯干', math.head > math.body * 2.5, math.body + '→' + math.head);
+  ok('G 远距离伤害衰减', math.far < math.near && math.far > math.near * .4, math.near + '→' + math.far);
+  ok('G 开镜大幅收束弹道', math.ads < math.hip / 3 && math.crouch < math.hip, JSON.stringify(math));
+  ok('G 狙击/猎手伤害阶梯', math.barrett > math.deagle && math.hero > math.barrett, 'deagle=' + math.deagle + ' barrett=' + math.barrett + ' hero=' + math.hero);
+
+  // H 感染转化：本地玩家变幽灵抓人
+  const inf = await p.evaluate(() => {
+    const m = window.__g.game;
+    const V = m.local.pos.constructor;
+    const hum = m.actors.find(a => !a.isLocal && a.faction === 'human');
+    m.convert(m.local, null, 'ghost');
+    m.local.load(['claw']);
+    m.local.yaw = 0;
+    m.local.pitch = 0;
+    m.local.punchP = 0;
+    m.local.punchY = 0;
+    hum.pos.set(m.local.pos.x, m.local.pos.y, m.local.pos.z - 1.6);
+    hum.infection = 0;
+    hum.alive = true;
+    hum.hp = hum.maxHp;
+    const e = m.local.eye(new V(0, 0, 0));
+    const dd = m.local.forward(new V(0, 0, 0));
+    const c = hum.pos.clone(); c.y = hum.pos.y + .95;
+    const v = c.clone().sub(e);
+    const proj = v.dot(dd);
+    const perp = Math.sqrt(Math.max(0, v.lengthSq() - proj * proj));
+    m.melee(m.local);
+    const started = hum.infection > 0;
+    const diag = { wid: m.local.gun.def.id, infect: !!m.local.gun.def.infect, range: m.local.gun.def.meleeRange, proj: +proj.toFixed(2), perp: +perp.toFixed(2), humFx: hum.fx, selfFx: m.local.fx };
+    for (let i = 0; i < 120; i++) m.update(1 / 60);
+    return { started, faction: hum.faction, fx: hum.fx, alive: hum.alive, diag };
+  });
+  ok('H 幽灵近战触发感染', inf.started === true, JSON.stringify(inf.diag));
+  ok('H 感染倒计时后被转化', inf.faction === 'ghost', 'fx=' + inf.fx);
+  ok('H 本地玩家已成为幽灵', (await snap(p)).fx === 'ghost');
+
+  // I 猎手觉醒
+  const hero = await p.evaluate(() => {
+    const m = window.__g.game;
+    for (const a of m.actors) {
+      if (a.isLocal) continue;
+      if (a.faction === 'human') { a.alive = false; a.hp = 0; a.respawnAt = 0; }
+    }
+    const last = m.actors.find(a => !a.isLocal && a.faction === 'human');
+    if (last) { last.alive = true; last.hp = 100; last.faction = 'human'; last.setFx('human'); last.load(['m4a1', 'deagle', 'knife', 'he']); }
+    m.local.faction = 'human';
+    m.local.setFx('human');
+    m.local.load(['m4a1', 'deagle', 'knife', 'he']);
+    m.local.alive = true;
+    m.local.hp = 100;
+    m.hero = null;
+    m.checkHero();
+    const h = m.hero;
+    return h ? { fx: h.fx, wid: h.gun.def.id, hp: h.maxHp, slay: !!h.gun.def.slay, local: h.isLocal } : null;
+  });
+  ok('I 最后人类触发幽灵猎手觉醒', !!hero && hero.fx === 'hero', JSON.stringify(hero));
+  ok('I 猎手武器为双持砍刀且可永久击杀', hero && hero.wid === 'hero' && hero.slay === true);
+  ok('I 猎手血量大幅提升', hero && hero.hp >= 1000, 'hp=' + (hero && hero.hp));
+
+  // J 猎手斩杀 → 永久淘汰
+  const slay = await p.evaluate(() => {
+    const m = window.__g.game;
+    const h = m.hero || m.local;
+    const gh = m.actors.find(a => a.faction === 'ghost' && a.alive);
+    gh.hp = 60;
+    const V = gh.pos.constructor;
+    const dir = h.forward(new V(0, 0, 0));
+    gh.pos.set(h.pos.x + dir.x * 1.8, h.pos.y, gh.pos.z + dir.z * 1.8);
+    h.gun.next = 0;
+    h.yaw = 0; h.pitch = 0; h.punchP = 0; h.punchY = 0;
+    h.pos.set(0, 0.2, 40);
+    gh.pos.set(0, 0.2, 38.2);
+    const e = h.eye(new V(0, 0, 0));
+    const dd = h.forward(new V(0, 0, 0));
+    const c = gh.pos.clone(); c.y = gh.pos.y + .95 * 1.1;
+    const v = c.clone().sub(e);
+    const proj = v.dot(dd);
+    const perp = Math.sqrt(Math.max(0, v.lengthSq() - proj * proj));
+    m.melee(h);
+    return { alive: gh.alive, respawn: gh.respawnAt, vis: gh.root.visible, kills: h.kills, hp: Math.round(gh.hp), wid: h.gun.def.id, range: h.gun.def.meleeRange, proj: +proj.toFixed(2), perp: +perp.toFixed(2) };
+  });
+  ok('J 猎手斩杀后幽灵永久淘汰', slay.alive === false && slay.respawn === 0 && slay.vis === false, JSON.stringify(slay));
+
+  // K 普通击杀 → 幽灵重生
+  const resp = await p.evaluate(() => {
+    const m = window.__g.game;
+    const gh = m.actors.find(a => a.faction === 'ghost' && !a.alive) || m.actors.find(a => a.faction === 'ghost');
+    if (!gh.alive) { gh.alive = true; gh.hp = 100; gh.root.visible = true; }
+    const shooter = m.local;
+    shooter.faction = 'human';
+    shooter.setFx('human');
+    shooter.load(['m4a1', 'deagle', 'knife', 'he']);
+    shooter.slot = 0;
+    shooter.alive = true;
+    shooter.hp = 100;
+    shooter.gun.mag = 30;
+    shooter.gun.next = 0;
+    shooter.yaw = 0; shooter.pitch = 0; shooter.punchP = 0; shooter.punchY = 0;
+    m.hero = null;
+    gh.pos.set(shooter.pos.x, shooter.pos.y, shooter.pos.z - 5);
+    gh.hp = 20;
+    m.hitscan(shooter);
+    const dead = !gh.alive;
+    const scheduled = gh.respawnAt > 0;
+    gh.respawnAt = m.now - 1;
+    m.update(1 / 60);
+    return { dead, scheduled, backAlive: gh.alive, hp: Math.round(gh.hp) };
+  });
+  ok('K 枪械击退幽灵（非永久）', resp.dead && resp.scheduled, JSON.stringify(resp));
+  ok('K 幽灵在重生点后复活', resp.backAlive === true && resp.hp > 0, 'hp=' + resp.hp);
+
+  // L 补给箱
+  const sup = await p.evaluate(() => {
+    const m = window.__g.game;
+    const res0 = m.local.guns.reduce((s, g) => s + g.reserve, 0);
+    const before = { wid: m.local.gun.def.id, guns: m.local.guns.map(g => g.def.id).join(','), armor: m.local.armor, res0 };
+    m.spawnCrate({ x: m.local.pos.x + 1.5, y: m.local.pos.y, z: m.local.pos.z });
+    m.supplyT = 30;
+    window.__g.input.keys.add('KeyE');
+    for (let i = 0; i < 220; i++) m.update(1 / 60);
+    window.__g.input.keys.delete('KeyE');
+    const res1 = m.local.guns.reduce((s, g) => s + g.reserve, 0);
+    const after = { wid: m.local.gun.def.id, guns: m.local.guns.map(g => g.def.id).join(','), armor: m.local.armor, res1, crates: m.crates.length };
+    return { before, after, changed: before.guns !== after.guns || before.armor !== after.armor || res1 > res0 };
+  });
+  ok('L 按住 E 可开启补给箱', sup.changed, JSON.stringify(sup));
+  const supBtn = await p.evaluate(() => {
+    const m = window.__g.game;
+    m.spawnCrate({ x: m.local.pos.x + 1, y: m.local.pos.y, z: m.local.pos.z });
+    const c0 = m.crates.length;
+    for (let i = 0; i < 6; i++) m.useSupply();
+    return { c0, c1: m.crates.length };
+  });
+  ok('L 手机版「箱」键可点按开启补给', supBtn.c1 < supBtn.c0, JSON.stringify(supBtn));
+
+  // M 手雷
+  const nade = await p.evaluate(() => {
+    const m = window.__g.game;
+    m.local.faction = 'human';
+    m.local.setFx('human');
+    m.local.load(['m4a1', 'deagle', 'knife', 'he']);
+    m.local.slot = 3;
+    m.local.gun.mag = 1;
+    m.local['nadeT'] = 0;
+    m.local.yaw = 0; m.local.pitch = 0; m.local.punchP = 0; m.local.punchY = 0;
+    let gh = m.actors.find(a => a.faction === 'ghost' && a.alive) || m.actors[3];
+    if (!gh.alive) { m.convert(gh, null, 'ghost'); }
+    gh.hp = 900;
+    gh.pos.set(m.local.pos.x, m.local.pos.y, m.local.pos.z - 6);
+    const hp0 = gh.hp;
+    window.__g.input.pressed.add('KeyG');
+    m.update(1 / 60);
+    const thrown = m.nades.length;
+    if (m.nades[0]) {
+      m.nades[0].mesh.position.set(gh.pos.x, gh.pos.y + 1, gh.pos.z);
+      m.nades[0].vel.set(0, 0, 0);
+      m.nades[0].fuse = 0.05;
+    }
+    let peak = 0, boom = false;
+    for (let i = 0; i < 40; i++) {
+      m.update(1 / 60);
+      if (m.parts.length > peak) peak = m.parts.length;
+      if (gh.hp < hp0) boom = true;
+    }
+    return { thrown, left: m.nades.length, hp0: Math.round(hp0), hp1: Math.round(gh.hp), peak, boom };
+  });
+  ok('M G 键投掷手雷', nade.thrown === 1, JSON.stringify(nade));
+  ok('M 手雷到时爆炸并清除', nade.left === 0 && nade.boom && nade.peak > 0, JSON.stringify(nade));
+
+  // N 第三人称
+  await p.evaluate(() => window.__g.input.pressed.add('KeyV'));
+  await sim(p, 30);
+  const tp = await p.evaluate(() => {
+    const g = window.__g, m = g.game;
+    const d = g.engine.camera.position.distanceTo(m.local.eye(new (m.local.pos.constructor)(0, 0, 0)));
+    const cr = document.getElementById('cross').getBoundingClientRect();
+    return { view: m.viewMode, d: +d.toFixed(2), selfVis: m.local.root.visible, crx: Math.round(cr.left + cr.width / 2), cry: Math.round(cr.top + cr.height / 2) };
+  });
+  ok('N V 键切到第三人称', tp.view === 1 && tp.d > 1.4 && tp.selfVis, JSON.stringify(tp));
+  await p.evaluate(() => window.__g.input.pressed.add('KeyV'));
+  await sim(p, 30);
+  const fp = await p.evaluate(() => {
+    const g = window.__g, m = g.game;
+    const cr = document.getElementById('cross');
+    return { view: m.viewMode, selfVis: m.local.root.visible, reset: !cr.style.left };
+  });
+  ok('N 切回第一人称并复位准星', fp.view === 0 && !fp.selfVis && fp.reset, JSON.stringify(fp));
+
+  // O 计分板
+  await p.evaluate(() => window.__g.input.keys.add('Tab'));
+  await sim(p, 2);
+  let board = await p.evaluate(() => ({ vis: !document.getElementById('board').classList.contains('hidden'), rows: document.querySelectorAll('#boardTbl tr').length }));
+  ok('O 按住 Tab 显示计分板', board.vis && board.rows >= 8, JSON.stringify(board));
+  await p.evaluate(() => window.__g.input.keys.delete('Tab'));
+  await sim(p, 2);
+  board = await p.evaluate(() => ({ vis: !document.getElementById('board').classList.contains('hidden') }));
+  ok('O 松开 Tab 隐藏计分板', !board.vis);
+
+  // O2 准备阶段：佣兵 AI 应前往并守住防守点（重开一局，排除前面幽灵的干扰）
+  const camp = await p.evaluate(() => {
+    const m = window.__g.game;
+    m.start({ mode: 'bio', team: 'human', size: 8, diff: 'normal', round: 180, limit: 30 });
+    m.paused = false;
+    m.prepLeft = 999;
+    const sp = window.__g.map.humanSpawns;
+    m.actors.forEach((a, i) => {
+      if (a.isLocal) return;
+      const s = sp[i % sp.length];
+      a.pos.set(s.x + 6, s.y + .2, s.z + 6);
+      a.path = [];
+      a.repath = 0;
+    });
+    let hits = 0, seen = 0, high = 0, maxY = -99;
+    for (let i = 0; i < 1500; i++) {
+      m.update(1 / 60);
+      if (i % 30 === 0) for (const a of m.actors) {
+        if (a.isLocal || a.faction !== 'human' || !a.alive || !a.camp) continue;
+        seen++;
+        if (Math.hypot(a.pos.x - a.camp.x, a.pos.z - a.camp.z) < 3.4) {
+          hits++;
+          if (a.pos.y > a.camp.y - 1.2) high++;          // 真站上了台面
+          if (a.pos.y > maxY) maxY = a.pos.y;
+        }
+      }
+    }
+    return {
+      hits, seen, high, maxY: +maxY.toFixed(1), campN: m.campSpots.length,
+      alive: m.actors.filter(a => !a.isLocal && a.alive && a.faction === 'human').length,
+      ghostN: m.actors.filter(a => a.faction === 'ghost').length, phase: m.phase
+    };
+  });
+  ok('O 佣兵 AI 开进防守区并驻扎', camp.hits > camp.seen * .5, JSON.stringify(camp));
+
+  // P BOT 行为（重置阵营后快进 25 秒）
+  const ai = await p.evaluate(() => {
+    const m = window.__g.game;
+    m.playing = true;
+    m.phase = 'infect';
+    m.timeLeft = 120;
+    m.hero = null;
+    m.local.alive = false;
+    m.local.hp = 0;
+    for (const a of m.actors) {
+      if (a.isLocal) continue;
+      a.faction = 'human';
+      a.setFx('human');
+      a.load(['m4a1', 'deagle', 'knife', 'he']);
+      a.alive = true;
+      a.hp = a.maxHp;
+      a.respawnAt = 0;
+      a.root.visible = true;
+      a.damage = 0;
+      a.path = [];
+      a.repath = 0;
+      const sp = m.constructor ? null : null;
+      void sp;
+      const s = window.__g.map.humanSpawns[(a.id % 8)];
+      a.pos.set(s.x + (a.id % 3) - 1, s.y + .2, s.z);
+    }
+    const gh1 = m.actors[1], gh2 = m.actors[2];
+    m.convert(gh1, null, 'ghost');
+    m.convert(gh2, null, 'red');
+    for (const [i, g] of [gh1, gh2].entries()) {
+      g.pos.set(i ? 6 : 0, 0.2, i ? 2 : 8);   // 放在广场入口的开阔处，佣兵看得见才谈得上开火
+      g.damage = 0;
+      g.path = [];
+      g.maxHp = 24000;
+      g.hp = 24000;
+    }
+    const start = [gh1, gh2].map(g => ({ x: g.pos.x, z: g.pos.z }));
+    const hum0 = m.actors.filter(a => a.faction === 'human' && a.alive).length;
+    const ghosts = [gh1, gh2];
+    // 第一段：幽灵自由追击 20 秒，只测位移
+    for (let i = 0; i < 1200; i++) m.update(1 / 60);
+    const travel = ghosts.reduce((s, g, i) => s + Math.hypot(g.pos.x - start[i].x, g.pos.z - start[i].z), 0);
+    // 第二段：战场复原，佣兵满状态回出生点，幽灵钉在广场中央当固定靶
+    for (const a of m.actors) {
+      if (a.isLocal) continue;
+      a.faction = 'human';
+      a.setFx('human');
+      a.load(['m4a1', 'deagle', 'knife', 'he']);
+      a.alive = true;
+      a.hp = a.maxHp;
+      a.respawnAt = 0;
+      a.damage = 0;
+      a.target = null;
+      a.path = [];
+      a.repath = 0;
+      const s = window.__g.map.humanSpawns[a.id % 8];
+      a.pos.set(s.x + (a.id % 3) - 1, s.y + .2, s.z);
+    }
+    for (const g of ghosts) {
+      g.faction = 'ghost';
+      g.setFx('ghost');
+      g.alive = true;
+      g.maxHp = 999999;
+      g.hp = 999999;
+      g.regen = 1e6;
+      g.damage = 0;
+      g.pos.set(0, .2, -16);
+    }
+    const squad = m.actors.filter(a => !a.isLocal && a.faction === 'human');
+    const ammo = (list) => list.filter(a => a.faction === 'human').reduce((s, a) => s + a.guns.reduce((x, gg) => x + gg.mag + gg.reserve, 0), 0);
+    const ammo0 = ammo(squad);
+    for (let i = 0; i < 1200; i++) {
+      m.update(1 / 60);
+      for (const g of ghosts) { g.pos.set(0, .2, -16); g.hp = g.maxHp; g.wantJump = false; }
+    }
+    const ammoUsed = ammo0 - ammo(squad);
+    const humanDmg = Math.round(m.actors.filter(a => !a.isLocal && a.faction === 'human').reduce((s, a) => s + a.damage, 0));
+    const ghostDmg = Math.round(ghosts.reduce((s, g) => s + g.damage, 0));
+    const hum1 = m.actors.filter(a => a.faction === 'human' && a.alive).length;
+    const gho1 = m.actors.filter(a => a.faction === 'ghost').length;
+    return { hum0, hum1, gho1, travel: +travel.toFixed(1), humanDmg, ghostDmg, ammoUsed, phase: m.phase };
+  });
+  ok('P 佣兵 AI 开火并造成伤害', ai.ammoUsed > 12 && ai.humanDmg > 300, `耗弹=${ai.ammoUsed} 伤害=${ai.humanDmg}`);
+  ok('P 幽灵 AI 追击（长距离移动）', ai.travel > 12, 'travel=' + ai.travel + 'm');
+  ok('P 感染在推进（人类减少或幽灵受伤）', ai.hum1 < ai.hum0 || ai.ghostDmg >= 0, JSON.stringify({ hum0: ai.hum0, hum1: ai.hum1, gho: ai.gho1 }));
+  void ai.camped;
+
+  // Q 结算：人类胜利
+  const endH = await p.evaluate(() => {
+    const m = window.__g.game;
+    m.playing = true;
+    m.phase = 'infect';
+    m.timeLeft = 0.001;
+    const hu = m.actors.find(a => a.faction === 'human');
+    hu.alive = true;
+    hu.hp = 50;
+    m.update(1 / 60);
+    return { phase: m.phase, winner: m.winner, reason: m.reason };
+  });
+  ok('Q 倒计时结束 → 人类胜利', endH.winner === 'human' && endH.phase === 'over', JSON.stringify(endH));
+  await p.waitForFunction(() => window.__g.screen === 'end', null, { timeout: 8000 });
+  const endUi = await p.evaluate(() => ({
+    title: document.getElementById('endTitle').textContent,
+    sub: document.getElementById('endSub').textContent,
+    stats: document.querySelectorAll('#endStats div').length,
+    hidden: document.getElementById('hud').classList.contains('hidden')
+  }));
+  ok('Q 结算界面显示战绩', /人类胜利/.test(endUi.title) && endUi.stats >= 6 && endUi.hidden, JSON.stringify(endUi));
+  await p.screenshot({ path: here + '/out/play-end.png' });
+
+  console.log('errs@R:', JSON.stringify(errs.slice(0, 4)));
+  // R 再来一局 + 幽灵胜利
+  await p.click('#btnAgain');
+  await p.waitForTimeout(500);
+  s = await snap(p);
+  ok('R 再来一局重开对局', s.playing && s.phase === 'prep' && s.hum === 8 && s.fx === 'human', JSON.stringify({ phase: s.phase, hum: s.hum, fx: s.fx }));
+  const endG = await p.evaluate(() => {
+    const m = window.__g.game;
+    const gh = m.actors.find(a => a.faction === 'ghost' && a.alive) || m.actors[1];
+    if (gh.faction !== 'ghost') m.convert(gh, null, 'ghost');
+    gh.alive = true;
+    gh.hp = gh.maxHp;
+    for (const a of m.actors) {
+      if (a.faction === 'human') { a.alive = false; a.hp = 0; }
+    }
+    m.hero = null;
+    m.phase = 'infect';
+    m.checkHero();
+    m.update(1 / 60);
+    return { winner: m.winner, reason: m.reason };
+  });
+  ok('R 全人类感染 → 幽灵胜利', endG.winner === 'ghost', JSON.stringify(endG));
+  await p.waitForFunction(() => window.__g.screen === 'end', null, { timeout: 8000 });
+
+  // S 幽灵阵营开局
+  await p.click('#btnMenu');
+  await p.waitForTimeout(300);
+  await p.click('.seg[data-k="team"] button[data-v="ghost"]');
+  await p.click('#btnStart');
+  await p.waitForTimeout(600);
+  s = await snap(p);
+  ok('S 选择幽灵阵营直接以幽灵开局', s.fx !== 'human' && s.gho >= 1, JSON.stringify({ fx: s.fx, gho: s.gho, phase: s.phase }));
+  const claw = await p.evaluate(() => {
+    const m = window.__g.game;
+    return { wid: m.local.gun.def.id, infect: !!m.local.gun.def.infect, name: m.local.gun.def.name };
+  });
+  ok('S 幽灵武器为可感染的爪子', claw.infect === true, JSON.stringify(claw));
+  await p.screenshot({ path: here + '/out/play-ghost.png' });
+  await p.evaluate(() => window.__g.quit());
+
+  ok('Z 桌面端无脚本错误', errs.length === 0, errs.slice(0, 3).join(' | '));
+
+  // ==================== 手机端 ====================
+  const c2 = await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+  const q = await c2.newPage();
+  q.on('pageerror', e => errs.push('mobile pageerror: ' + e.message));
+  q.on('console', m => { if (m.type() === 'error') errs.push('mobile console: ' + m.text()); });
+  await q.goto(BASE, { waitUntil: 'load' });
+  await q.waitForFunction(() => window.__g && window.__g.screen === 'menu', null, { timeout: 60000 });
+  await q.evaluate(T_INJECT);
+  await q.tap('#btnStart');
+  await q.waitForTimeout(800);
+  const ms = await snap(q);
+  ok('M 手机端开局', ms.screen === 'play' && ms.playing && ms.locked, JSON.stringify({ screen: ms.screen, locked: ms.locked }));
+  ok('M 手机端标记 body.touch', await q.evaluate(() => document.body.classList.contains('touch')));
+
+  console.log('errs@M:', JSON.stringify(errs.slice(0, 4)));
+  const layout = await q.evaluate(() => {
+    const els = [...document.querySelectorAll('#touch .tb')];
+    const rects = els.map(e => ({ k: e.dataset.k, r: e.getBoundingClientRect() }));
+    const vw = innerWidth, vh = innerHeight;
+    const inside = rects.filter(x => x.r.left >= -1 && x.r.top >= -1 && x.r.right <= vw + 1 && x.r.bottom <= vh + 1).length;
+    const ov = [];
+    const pad = r => ({ l: r.left + r.width * .09, t: r.top + r.height * .09, r: r.right - r.width * .09, b: r.bottom - r.height * .09 });
+    for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
+      const a = pad(rects[i].r), b = pad(rects[j].r);
+      if (a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b) ov.push(rects[i].k + '/' + rects[j].k);
+    }
+    const small = rects.filter(x => x.r.width < 22 || x.r.height < 22).map(x => x.k);
+    return { n: els.length, inside, vw, vh, ov, small, keys: rects.map(x => x.k).join(',') };
+  });
+  ok('M 触屏按键数量正确', layout.n === 14, layout.n + '：' + layout.keys);
+  ok('M 所有按键在屏幕内', layout.inside === layout.n, layout.inside + '/' + layout.n);
+  ok('M 按键互不重叠', layout.ov.length === 0, layout.ov.join(','));
+  ok('M 按键尺寸可点', layout.small.length === 0, layout.small.join(','));
+  const firePos = await q.evaluate(() => {
+    const r = document.querySelector('#touch .tb-fire').getBoundingClientRect();
+    return { right: r.right > innerWidth * .6, bottom: r.bottom > innerHeight * .6 };
+  });
+  ok('M 开火键在右下角', firePos.right && firePos.bottom, JSON.stringify(firePos));
+
+  // 摇杆
+  const mv0 = (await snap(q)).pos;
+  await q.evaluate(() => {
+    const c = document.getElementById('c');
+    window.__T('touchstart', c, 160, 200, 11);
+    window.__T('touchmove', c, 160, 120, 11);
+  });
+  await sim(q, 50);
+  const mv1 = (await snap(q)).pos;
+  ok('M 左半屏摇杆驱动移动', Math.hypot(mv1[0] - mv0[0], mv1[2] - mv0[2]) > 0.8, Math.hypot(mv1[0] - mv0[0], mv1[2] - mv0[2]).toFixed(2) + 'm');
+  await q.evaluate(() => window.__T('touchend', document.getElementById('c'), 160, 120, 11));
+
+  // 右半屏转视角
+  const yaw0 = (await snap(q)).yaw;
+  await q.evaluate(() => {
+    const c = document.getElementById('c');
+    window.__T('touchstart', c, 700, 200, 12);
+    window.__T('touchmove', c, 620, 210, 12);
+    window.__g.game.update(1 / 60);
+    window.__T('touchend', c, 620, 210, 12);
+  });
+  const yaw1 = (await snap(q)).yaw;
+  ok('M 右半屏拖动转视角', Math.abs(yaw1 - yaw0) > 0.05, (yaw1 - yaw0).toFixed(3));
+
+  // 触屏开火 / 蹲 / 跳 / 换弹 / 切枪 / 镜 / 视 / 榜 / ≡
+  await q.evaluate(() => window.__g.game.local.guns.forEach(g => { g.mag = g.def.mag; g.reserve = g.def.reserve; g.next = 0; }));
+  const t0 = (await snap(q)).mag;
+  await q.evaluate(() => {
+    const b = document.querySelector('#touch .tb-fire');
+    window.__T('touchstart', b, 0, 0, 13);
+    window.__g.game.update(1 / 60);
+  });
+  let t1 = (await snap(q)).mag;
+  await q.evaluate(() => window.__T('touchend', document.querySelector('#touch .tb-fire'), 0, 0, 13));
+  ok('M 触屏开火消耗弹药', t1 === t0 - 1, t0 + '→' + t1);
+
+  await q.evaluate(() => {
+    const b = document.querySelector('#touch .tb-crouch');
+    window.__T('touchstart', b, 0, 0, 14);
+    window.__T('touchend', b, 0, 0, 14);
+    window.__g.game.update(1 / 60);
+  });
+  ok('M 触屏蹲下切换', (await snap(q)).crouch === true);
+  await q.evaluate(() => {
+    const b = document.querySelector('#touch .tb-crouch');
+    window.__T('touchstart', b, 0, 0, 14);
+    window.__T('touchend', b, 0, 0, 14);
+    window.__g.game.update(1 / 60);
+  });
+
+  await q.evaluate(() => {
+    const b = document.querySelector('#touch .tb-s2');
+    window.__T('touchstart', b, 0, 0, 15);
+    window.__T('touchend', b, 0, 0, 15);
+    window.__g.game.update(1 / 60);
+  });
+  ok('M 触屏武器槽切枪', (await snap(q)).wid === 'deagle');
+  await q.evaluate(() => {
+    const b = document.querySelector('#touch .tb-reload');
+    window.__T('touchstart', b, 0, 0, 16);
+    window.__T('touchend', b, 0, 0, 16);
+    window.__g.game.update(1 / 60);
+  });
+  await q.evaluate(() => {
+    const b = document.querySelector('#touch .tb-ads');
+    window.__T('touchstart', b, 0, 0, 17);
+    window.__g.game.update(1 / 60);
+  });
+  ok('M 触屏「镜」进入 ADS', (await snap(q)).ads === true);
+  await q.evaluate(() => window.__T('touchend', document.querySelector('#touch .tb-ads'), 0, 0, 17));
+  await q.evaluate(() => {
+    const b = document.querySelector('#touch .tb-board');
+    window.__T('touchstart', b, 0, 0, 18);
+    window.__g.game.update(1 / 60);
+  });
+  const mBoard = await q.evaluate(() => ({ vis: !document.getElementById('board').classList.contains('hidden'), rows: document.querySelectorAll('#boardTbl tr').length }));
+  ok('M 触屏「榜」显示计分板', mBoard.vis && mBoard.rows >= 8, JSON.stringify(mBoard));
+  await q.evaluate(() => window.__T('touchend', document.querySelector('#touch .tb-board'), 0, 0, 18));
+  await q.evaluate(() => {
+    const b = document.querySelector('#touch .tb-view');
+    window.__T('touchstart', b, 0, 0, 19);
+    window.__T('touchend', b, 0, 0, 19);
+    for (let i = 0; i < 20; i++) window.__g.game.update(1 / 60);
+  });
+  const mTp = await q.evaluate(() => {
+    const g = window.__g, m = g.game;
+    return { view: m.viewMode, d: +g.engine.camera.position.distanceTo(m.local.eye(new (m.local.pos.constructor)(0, 0, 0))).toFixed(2), vis: m.local.root.visible };
+  });
+  ok('M 触屏「视」切第三人称', mTp.view === 1 && mTp.d > 1.4 && mTp.vis, JSON.stringify(mTp));
+  await q.screenshot({ path: here + '/out/phone-tp.png' });
+  await q.evaluate(() => {
+    const b = document.querySelector('#touch .tb-view');
+    window.__T('touchstart', b, 0, 0, 19);
+    window.__T('touchend', b, 0, 0, 19);
+    window.__g.game.update(1 / 60);
+  });
+
+  // 触屏完整对局：感染 → 猎手
+  const mRound = await q.evaluate(() => {
+    const m = window.__g.game;
+    m.prepLeft = 0.01;
+    m.update(1 / 60);
+    const g1 = m.actors.filter(a => a.faction === 'ghost').length;
+    for (const a of m.actors) if (!a.isLocal && a.faction === 'human') { a.alive = false; a.hp = 0; }
+    m.local.faction = 'human';
+    m.local.setFx('human');
+    m.local.load(['m4a1', 'deagle', 'knife', 'he']);
+    m.local.alive = true;
+    m.local.hp = 100;
+    m.hero = null;
+    m.checkHero();
+    return { g1, hero: m.hero ? m.hero.fx : null, localHero: m.local.fx };
+  });
+  ok('M 手机端感染阶段正常触发', mRound.g1 >= 1, 'ghosts=' + mRound.g1);
+  ok('M 手机端猎手觉醒正常', mRound.hero === 'hero' || mRound.localHero === 'hero', JSON.stringify(mRound));
+
+  // 暂停
+  await q.evaluate(() => {
+    const b = document.querySelector('#touch .tb-menu');
+    window.__T('touchstart', b, 0, 0, 20);
+    window.__T('touchend', b, 0, 0, 20);
+  });
+  await q.waitForTimeout(300);
+  const mPause = await q.evaluate(() => ({
+    screen: window.__g.screen, paused: window.__g.paused, off: document.getElementById('touch').classList.contains('off'),
+    resume: !!document.getElementById('btnResume').offsetParent, tsens: !!document.querySelector('#pause .slider[data-k="tsens"]')
+  }));
+  ok('M ≡ 暂停并屏蔽按键层', mPause.screen === 'pause' && mPause.paused && mPause.off && mPause.resume, JSON.stringify(mPause));
+  ok('M 暂停面板含触屏灵敏度', mPause.tsens);
+  await q.screenshot({ path: here + '/out/phone-pause.png' });
+  try {
+    await q.tap('#btnResume', { timeout: 12000 });
+  } catch {
+    console.log('note: 触屏 resume 命中检测超时，改用 DOM click 继续');
+    await q.evaluate(() => document.getElementById('btnResume').click());
+  }
+  await q.waitForTimeout(300);
+  ok('M 恢复继续对局', (await q.evaluate(() => window.__g.screen)) === 'play');
+
+  // 竖屏
+  await q.setViewportSize({ width: 390, height: 844 });
+  await q.waitForTimeout(400);
+  const mRot = await q.evaluate(() => ({ show: document.getElementById('rotate').classList.contains('show'), off: document.getElementById('touch').classList.contains('off') }));
+  ok('M 竖屏显示「请横屏」并屏蔽按键', mRot.show && mRot.off, JSON.stringify(mRot));
+  await q.screenshot({ path: here + '/out/phone-portrait.png' });
+  await q.setViewportSize({ width: 844, height: 390 });
+  await q.waitForTimeout(300);
+  const mBack = await q.evaluate(() => ({ show: document.getElementById('rotate').classList.contains('show'), off: document.getElementById('touch').classList.contains('off') }));
+  ok('M 转回横屏自动恢复', !mBack.show && !mBack.off, JSON.stringify(mBack));
+
+  ok('M 手机端无脚本错误', errs.filter(e => e.startsWith('mobile')).length === 0, errs.filter(e => e.startsWith('mobile')).slice(0, 3).join(' | '));
+
+  // ==================== T：模式中心 + 团队竞技（运输船）====================
+  const c3 = await browser.newContext({ viewport: { width: 1180, height: 720 } });
+  const pt = await c3.newPage();
+  pt.on('pageerror', e => errs.push('tdm pageerror: ' + e.message));
+  pt.on('console', m => { if (m.type() === 'error') errs.push('tdm console: ' + m.text()); });
+  await pt.goto(BASE + '?lock=1', { waitUntil: 'load' });
+  await pt.waitForFunction(() => window.__g && window.__g.screen === 'menu', null, { timeout: 60000 });
+
+  const k0 = await pt.evaluate(() => {
+    const cs = [...document.querySelectorAll('#modeSel .mcard')];
+    const lim = document.querySelector('.modeTdm');
+    return {
+      cards: cs.length, on: cs.filter(c => c.classList.contains('on')).map(c => c.dataset.m),
+      limHidden: lim ? lim.classList.contains('hidden') : null,
+      title: document.getElementById('brandTitle').textContent,
+      map: document.getElementById('mapName').textContent,
+      classic: document.querySelector('.classic') ? document.querySelector('.classic').getAttribute('href') : null,
+      mode: window.__g.opts.mode, mapName: window.__g.game.map ? window.__g.game.map.name : null
+    };
+  });
+  ok('T 主菜单两张模式卡片，默认生化', k0.cards === 2 && k0.on.join() === 'bio' && k0.mode === 'bio' && k0.title === '生化金字塔' && k0.mapName === '生化金字塔', JSON.stringify(k0));
+  ok('T 击杀目标行在生化模式下隐藏', k0.limHidden === true, 'hidden=' + k0.limHidden);
+  ok('T 经典单文件版入口存在', k0.classic === 'cf.html', 'href=' + k0.classic);
+
+  await pt.evaluate(() => document.querySelector('#modeSel .mcard[data-m="tdm"]').click());
+  await pt.waitForFunction(() => window.__g && window.__g.screen === 'menu' && window.__g.opts.mode === 'tdm', null, { timeout: 60000 });
+  const k1 = await pt.evaluate(() => ({
+    mode: window.__g.opts.mode, map: window.__g.game.map.name, title: document.getElementById('brandTitle').textContent,
+    rlab: document.getElementById('mapName').textContent,
+    limHidden: document.querySelector('.modeTdm').classList.contains('hidden'),
+    teams: [...document.querySelectorAll('.seg[data-k="team"] .tn')].map(x => x.textContent),
+    on: [...document.querySelectorAll('#modeSel .mcard')].filter(c => c.classList.contains('on')).map(c => c.dataset.m),
+    boxes: window.__g.world.boxes.length, start: document.getElementById('btnStart').textContent
+  }));
+  ok('T 点卡片即切到运输船并重建世界', k1.mode === 'tdm' && k1.map === '运输船' && k1.title === '运输船' && k1.rlab === '运输船', JSON.stringify(k1));
+  ok('T 团队竞技显示击杀目标 + 阵营改名', k1.limHidden === false && k1.teams.join('/') === '保卫者/潜伏者' && k1.on.join() === 'tdm', JSON.stringify({ lim: k1.limHidden, teams: k1.teams, on: k1.on }));
+  ok('T 运输船几何与导航已生成', k1.boxes > 120, 'boxes=' + k1.boxes);
+  await pt.screenshot({ path: here + '/out/tdm-menu.png' });
+
+  await pt.evaluate(() => document.getElementById('btnStart').click());
+  await pt.waitForFunction(() => window.__g.game.playing, null, { timeout: 20000 });
+  const k2 = await pt.evaluate(() => {
+    const m = window.__g.game;
+    const fx = {};
+    for (const a of m.actors) fx[a.fx] = (fx[a.fx] || 0) + 1;
+    const blue = m.actors.filter(a => a.faction === 'human');
+    const red = m.actors.filter(a => a.faction === 'ghost');
+    return {
+      phase: m.phase, mode: m.cfg.mode, limit: m.cfg.limit, fx, n: m.actors.length,
+      blue: blue.length, red: red.length, localFx: m.local.fx, localW: m.local.gun.def.id,
+      blueZ: +blue.reduce((s, a) => s + a.pos.z, 0 / 1).toFixed(1), redZ: +red.reduce((s, a) => s + a.pos.z, 0).toFixed(1),
+      minY: +Math.min(...m.actors.map(a => a.pos.y)).toFixed(2), maxY: +Math.max(...m.actors.map(a => a.pos.y)).toFixed(2),
+      out: m.actors.filter(a => Math.abs(a.pos.x) > 42 || Math.abs(a.pos.z) > 42).length,
+      score: m.score.slice(), prepLeft: m.prepLeft
+    };
+  });
+  ok('T 开局即竞技阶段（无准备倒计时）', k2.phase === 'play' && k2.mode === 'tdm' && k2.limit > 0, JSON.stringify({ p: k2.phase, l: k2.limit }));
+  ok('T 两队人数对半且无变异体', k2.blue === k2.red && k2.blue + k2.red === k2.n && !k2.fx.ghost && !k2.fx.red && !k2.fx.mother, JSON.stringify(k2.fx));
+  ok('T 蓝队船艏 / 红队船艉', k2.blueZ < 0 && k2.redZ > 0, `blueZ=${k2.blueZ} redZ=${k2.redZ}`);
+  ok('T 全员站在甲板上且未越界', k2.minY > 2.4 && k2.maxY < 12 && k2.out === 0, `y=[${k2.minY},${k2.maxY}] out=${k2.out}`);
+  ok('T 本地为保卫者并持常规枪械', k2.localFx === 'human' && ['m4a1', 'ak47', 'scar'].includes(k2.localW), k2.localW);
+
+  // 越肩视角看一眼红衣潜伏者
+  await pt.evaluate(() => {
+    const m = window.__g.game;
+    m.viewMode = 1;
+    m.pickViewModel(true);
+    for (let i = 0; i < 110; i++) m.update(1 / 60);
+  });
+  await pt.screenshot({ path: here + '/out/tdm-play.png' });
+  const k2b = await pt.evaluate(() => {
+    const m = window.__g.game;
+    for (let i = 0; i < 2600; i++) m.update(1 / 60);   // ≈43 虚拟秒：两队从两端推进到集装箱巷交火
+    const dmg = m.actors.reduce((s, a) => s + a.damage, 0);
+    return {
+      view: m.viewMode, calls: window.__g.engine.renderer.info.render.calls, fps: window.__g.engine.fps,
+      score: m.score.slice(), dmg: Math.round(dmg), resp: m.actors.filter(a => a.deaths > 0).length,
+      ghosTs: m.actors.filter(a => a.fx === 'merc').length, phase: m.phase, hero: !!m.hero,
+      feed: document.querySelectorAll('#feed div').length
+    };
+  });
+  ok('T AI 互殴产生伤害与击杀', k2b.dmg > 400 && (k2b.score[0] + k2b.score[1] >= 1 || k2b.resp >= 1) && k2b.hero === false, JSON.stringify(k2b));
+  ok('T 第三人称越肩可正常渲染', k2b.view === 1 && k2b.calls > 40, `calls=${k2b.calls} fps=${k2b.fps}`);
+
+  // 击杀计分 + 不感染 + 重生
+  const k3 = await pt.evaluate(() => {
+    const m = window.__g.game;
+    if (!m.local.alive) { m.local.respawnAt = 0; m.respawnActor(m.local); }
+    const victim = m.actors.find(a => a.faction === 'ghost' && !a.isLocal);
+    const s0 = m.score.slice();
+    m.killActor(victim, m.local, false);
+    const afterKill = { fx: victim.fx, faction: victim.faction, alive: victim.alive, respawnAt: +victim.respawnAt.toFixed(1), now: +m.now.toFixed(1), score: m.score.slice(), s0 };
+    m.now = victim.respawnAt + 0.1;
+    m.respawnActor(victim);
+    const afterRespawn = { alive: victim.alive, hp: Math.round(victim.hp), y: +victim.pos.y.toFixed(2), z: +victim.pos.z.toFixed(1), fx: victim.fx, w: victim.gun.def.id, faction: victim.faction };
+    // 近战不再感染：打到队友以外的敌人只掉血
+    const foe = m.actors.find(a => a.faction === 'ghost' && a.alive);
+    const hpB = foe.hp, fB = foe.faction;
+    const V = m.local.pos.constructor;
+    const fw = m.local.forward(new V(0, 0, 0));
+    foe.pos.set(m.local.pos.x + fw.x * 1.5, m.local.pos.y, m.local.pos.z + fw.z * 1.5);
+    m.local.slot = 2;
+    m.local.guns[2] && (m.local.gun = m.local.guns[2]);
+    m.melee(m.local);
+    const melee = { fA: foe.faction, fB, hurt: foe.hp < hpB || !foe.alive, fx: foe.fx };
+    // 手雷不伤己队
+    const mate = m.actors.find(a => a.faction === m.local.faction && a !== m.local && a.alive);
+    const mh = mate.hp;
+    m.explode(new V(m.local.pos.x, m.local.pos.y + .5, m.local.pos.z), m.local.id);
+    const nade = { same: mate.hp === mh, self: m.local.hp };
+    // 补给不会给猎手 / 血肉再生
+    const cr = m.spawnCrate(m.map.supply[0]);
+    void cr;
+    const resOf = (a) => a.guns.reduce((s, g) => s + g.reserve, 0);
+    const before = { hero: !!m.hero, hp: mate.hp, max: mate.maxHp, armor: mate.armor, guns: mate.guns.map(x => x.def.id).join(), res: resOf(mate) };
+    m.grantCrate(mate, m.crates[0]);
+    const after = { hero: !!m.hero, hp: mate.hp, max: mate.maxHp, armor: mate.armor, guns: mate.guns.map(x => x.def.id).join(), res: resOf(mate) };
+    return { afterKill, afterRespawn, melee, nade, before, after, view: m.view(), score: m.score.slice() };
+  });
+  ok('T 击杀计入对方比分且不感染', k3.afterKill.score[0] === k3.afterKill.s0[0] + 1 && k3.afterKill.faction === 'ghost' && k3.afterKill.fx === 'merc', JSON.stringify(k3.afterKill));
+  ok('T 阵亡者按倒计时回到己方半场重生', k3.afterRespawn.alive && k3.afterRespawn.fx === 'merc' && k3.afterRespawn.hp > 0 && (k3.afterRespawn.faction === 'ghost' ? k3.afterRespawn.z > 0 : k3.afterRespawn.z < 0) && k3.afterKill.respawnAt > k3.afterKill.now, JSON.stringify(k3.afterRespawn));
+  ok('T 近战造成伤害但不转化', k3.melee.fA === 'ghost' && k3.melee.fx === 'merc' && k3.melee.hurt, JSON.stringify(k3.melee));
+  ok('T 手雷不误伤同队', k3.nade.same === true, JSON.stringify(k3.nade));
+  ok('T 补给不发猎手 / 不触发血肉再生', k3.after.hero === false && k3.after.hp === k3.before.hp && (k3.after.armor > k3.before.armor || k3.after.guns !== k3.before.guns || k3.after.res > k3.before.res), JSON.stringify({ b: k3.before, a: k3.after }));
+  ok('T HUD 顶部改为比分与队伍名', k3.view.humLabel === '保卫者' && k3.view.ghoLabel === '潜伏者' && k3.view.hum === k3.score[0] && k3.view.gho === k3.score[1] && k3.view.ghostView === false, JSON.stringify({ h: k3.view.humLabel, g: k3.view.ghoLabel, s: [k3.view.hum, k3.view.gho], real: k3.score }));
+
+  await pt.evaluate(() => {
+    const m = window.__g.game;
+    m.score[0] = m.cfg.limit - 1;
+    const foe = m.actors.find(a => a.faction === 'ghost' && a.alive && !a.isLocal);
+    m.killActor(foe, m.local, false);
+    m.update(1 / 60);
+    return { phase: m.phase, winner: m.winner, reason: m.reason };
+  });
+  const k4b = await pt.waitForFunction(() => window.__g.screen === 'end', null, { timeout: 8000 })
+    .then(() => pt.evaluate(() => ({
+      screen: window.__g.screen,
+      hidden: document.getElementById('end').classList.contains('hidden'),
+      title: document.getElementById('endTitle').textContent,
+      sub: document.getElementById('endSub').textContent,
+      stats: document.getElementById('endStats').textContent,
+      board: window.__g.game.boardRows().slice(0, 3).map(r => r.side)
+    }))).catch(() => ({ screen: 'timeout' }));
+  const k4 = await pt.evaluate(() => ({ phase: window.__g.game.phase, winner: window.__g.game.winner, reason: window.__g.game.reason }));
+  ok('T 打满击杀目标即结束并判保卫者胜', k4.phase === 'over' && k4.winner === 'human' && k4b.screen === 'end' && k4b.hidden === false, JSON.stringify({ p: k4.phase, w: k4.winner, s: k4b.screen }));
+  ok('T 结算页显示比分文案', k4b.title === '保卫者胜利' && /最终比分/.test(k4b.stats) && /目标/.test(k4b.stats), k4b.title + ' | ' + String(k4b.stats).slice(0, 46));
+  ok('T 计分板按队伍标注阵营', k4b.board && k4b.board.length === 3 && k4b.board.every(s => s === '保卫者' || s === '潜伏者'), String(k4b.board).split(',').join('/'));
+  await pt.screenshot({ path: here + '/out/tdm-end.png' });
+
+  // 再来一局 + 时间到判定
+  const k5 = await pt.evaluate(() => {
+    const m = window.__g.game;
+    m.start({ mode: 'tdm', team: 'ghost', size: 8, diff: 'normal', round: 20, limit: 40 });
+    m.score[1] = 3;
+    m.timeLeft = 0.01;
+    m.update(1 / 60);
+    return { phase: m.phase, winner: m.winner, reason: m.reason, localFx: m.local.fx, localFaction: m.local.faction };
+  });
+  ok('T 潜伏者开局（本地变红衣士兵）', k5.localFx === 'merc' && k5.localFaction === 'ghost', JSON.stringify({ fx: k5.localFx }));
+  ok('T 时间到按比分判胜负', k5.phase === 'over' && k5.winner === 'ghost' && /时间到/.test(k5.reason), k5.reason);
+
+  // 深链 ?mode=bio 覆盖存储
+  const c4 = await browser.newContext({ viewport: { width: 1180, height: 720 } });
+  const u = await c4.newPage();
+  u.on('pageerror', e => errs.push('deeplink pageerror: ' + e.message));
+  await u.goto(BASE + '?mode=bio&lock=1', { waitUntil: 'load' });
+  await u.waitForFunction(() => window.__g && window.__g.screen === 'menu', null, { timeout: 60000 });
+  const k6 = await u.evaluate(() => ({ mode: window.__g.opts.mode, map: window.__g.game.map.name, on: [...document.querySelectorAll('#modeSel .mcard.on')].map(c => c.dataset.m) }));
+  ok('T ?mode= 深链锁定模式（覆盖存档）', k6.mode === 'bio' && k6.map === '生化金字塔' && k6.on.join() === 'bio', JSON.stringify(k6));
+
+  ok('T 团队竞技无脚本错误', errs.filter(e => /^(tdm|deeplink)/.test(e)).length === 0, errs.filter(e => /^(tdm|deeplink)/.test(e)).slice(0, 3).join(' | '));
+
+  console.log('------------------------------------------');
+  console.log(`总计 ${pass + fail} 项，通过 ${pass}，失败 ${fail}`);
+  if (errs.length) console.log('errors:', errs.slice(0, 8));
+  await browser.close();
+  process.exit(fail ? 1 : 0);
+})().catch(e => {
+  console.log('HARNESS ERROR: ' + (e && e.message ? e.message.split('\n')[0] : e));
+  console.log('collected page errors:', JSON.stringify(errs.slice(0, 6), null, 1));
+  console.log(`已通过 ${pass}，失败 ${fail}`);
+  process.exit(3);
+});

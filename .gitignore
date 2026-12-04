@@ -1,0 +1,9 @@
+node_modules/
+dist/
+tools/out/
+*.log
+*.tmp
+.DS_Store
+.vscode/
+.idea/
+.eslintcache

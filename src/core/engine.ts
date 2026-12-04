@@ -1,0 +1,135 @@
+import * as THREE from 'three';
+
+export type Quality = 'low' | 'mid' | 'high';
+
+export interface EngOpts {
+  quality: Quality;
+  fov: number;
+}
+
+/** 渲染核心：渲染器 / 场景 / 相机 / 主循环 / 分辨率自适应 */
+export class Engine {
+  readonly canvas: HTMLCanvasElement;
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera: THREE.PerspectiveCamera;
+  readonly vmScene = new THREE.Scene();
+  readonly vmCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  quality: Quality;
+  scale = 1;
+  private raf = 0;
+  private last = 0;
+  private frameTimes: number[] = [];
+  onFrame: (dt: number, now: number) => void = () => {};
+
+  constructor(canvas: HTMLCanvasElement, opts: EngOpts) {
+    this.canvas = canvas;
+    this.quality = opts.quality;
+    const dpr = this.pixelRatio(opts.quality);
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: opts.quality !== 'low', powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(innerWidth, innerHeight, false);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+    if (opts.quality !== 'low') {
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    }
+    this.camera = new THREE.PerspectiveCamera(opts.fov, innerWidth / innerHeight, 0.05, 400);
+    this.scene.fog = new THREE.Fog(0x1a1410, 26, 130);
+    addEventListener('resize', () => this.resize(), { passive: true });
+    addEventListener('orientationchange', () => setTimeout(() => this.resize(), 120), { passive: true });
+  }
+
+  static pixelRatio(q: Quality) {
+    const d = devicePixelRatio || 1;
+    return q === 'high' ? Math.min(d, 2) : q === 'mid' ? Math.min(d, 1.5) : Math.min(d, 1.15);
+  }
+
+  private pixelRatio(q: Quality) {
+    return Engine.pixelRatio(q);
+  }
+
+  resize() {
+    this.renderer.setPixelRatio(this.pixelRatio(this.quality));
+    this.renderer.setSize(innerWidth, innerHeight, false);
+    this.camera.aspect = innerWidth / innerHeight;
+    this.camera.updateProjectionMatrix();
+  }
+
+  setFov(f: number) {
+    this.camera.fov = f;
+    this.camera.updateProjectionMatrix();
+  }
+
+  start() {
+    this.last = performance.now();
+    const step = (now: number) => {
+      this.raf = requestAnimationFrame(step);
+      let dt = (now - this.last) / 1000;
+      this.last = now;
+      if (dt > 0.05) dt = 0.05;
+      this.frameTimes.push(dt);
+      if (this.frameTimes.length > 40) this.frameTimes.shift();
+      this.onFrame(dt, now / 1000);
+      this.renderer.render(this.scene, this.camera);
+      if (this.vmScene.visible && this.vmScene.children.length) this.renderer.render(this.vmScene, this.vmCamera);
+    };
+    this.raf = requestAnimationFrame(step);
+  }
+
+  stop() {
+    cancelAnimationFrame(this.raf);
+  }
+
+  get fps() {
+    if (!this.frameTimes.length) return 0;
+    const a = this.frameTimes.reduce((s, v) => s + v, 0);
+    return Math.round(this.frameTimes.length / a);
+  }
+}
+
+/** 用 canvas 画程序化贴图，避免任何外部素材 */
+export function canvasTex(size: number, draw: (c: CanvasRenderingContext2D, s: number) => void, repeat = 1) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = size;
+  const c = cv.getContext('2d')!;
+  draw(c, size);
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repeat, repeat);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+export function noiseFill(c: CanvasRenderingContext2D, s: number, base: string, spec: number, alpha = 0.5) {
+  c.fillStyle = base;
+  c.fillRect(0, 0, s, s);
+  // spec 是「密度档位」而不是点的个数：直接按 s*spec 画会把底色彻底盖成雪花屏
+  const n = Math.min(s * 22, Math.max(240, s * spec));
+  const b = base.replace('#', '');
+  const full = b.length === 3 ? b.split('').map(x => x + x).join('') : b;
+  const rgb = [0, 2, 4].map(i => parseInt(full.slice(i, i + 2), 16));
+  const tint = (k: number) => '#' + rgb.map(v => Math.max(0, Math.min(255, Math.round(v + 255 * k))).toString(16).padStart(2, '0')).join('');
+  const okBase = rgb.every(v => Number.isFinite(v)) && /^[0-9a-fA-F]{6}$/.test(full);
+  const hi = okBase ? tint(.16) : '#fff', lo = okBase ? tint(-.2) : '#000';
+  for (let i = 0; i < n; i++) {
+    const x = Math.random() * s, y = Math.random() * s, r = .6 + Math.random() * 2.2;
+    c.globalAlpha = alpha * Math.random();
+    c.fillStyle = Math.random() > 0.5 ? hi : lo;
+    c.beginPath();
+    c.arc(x, y, r, 0, 7);
+    c.fill();
+  }
+  // 几块大色斑，让远看有材质而不是均匀噪点
+  for (let i = 0; i < Math.min(14, n / 200); i++) {
+    c.globalAlpha = alpha * .22 * Math.random();
+    c.fillStyle = Math.random() > .5 ? hi : lo;
+    c.beginPath();
+    c.arc(Math.random() * s, Math.random() * s, 12 + Math.random() * 34, 0, 7);
+    c.fill();
+  }
+  c.globalAlpha = 1;
+}

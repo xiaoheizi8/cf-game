@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#070b12">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><polygon points='16,4 30,28 2,28' fill='%23f0a828'/></svg>">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>穿越火线 · 模式合集 — 生化金字塔 / 运输船</title>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="ui">
+  <div id="hud" class="hidden">
+    <div id="cross"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i></div>
+
+    <div id="topBar">
+      <div class="side human"><span id="humCount">8</span><small id="humLabel">人类</small></div>
+      <div id="clock"><b id="roundTime">1:50</b><small id="phaseName">准备阶段</small></div>
+      <div class="side ghost"><small id="ghoLabel">幽灵</small><span id="ghoCount">0</span></div>
+    </div>
+
+    <div id="feed"></div>
+    <div id="hint"></div>
+
+    <div id="hpBox">
+      <div class="hp"><i></i><b id="hpNum">100</b></div>
+      <div class="armor"><i></i><b id="apNum">0</b></div>
+      <div id="heroBar" class="hidden"><span id="heroFill"></span><small id="heroLabel">猎手能量</small></div>
+    </div>
+
+    <div id="ammo"><div class="wname" id="wName">M4A1</div><div><b class="mag" id="magNum">30</b><span class="reserve" id="resNum">/ 90</span></div></div>
+
+    <div id="radarWrap"><canvas id="radar" width="176" height="176"></canvas><div class="rlab" id="mapName">生化金字塔</div></div>
+    <div id="slots"></div>
+
+    <div id="skill" class="hidden"><i id="skillFill"></i><small id="skillKey">冲刺</small></div>
+    <div id="hitm"></div>
+    <div id="dmgdir"><i></i></div>
+    <div id="scope"><div class="hole"></div><div class="hz"></div><div class="vt"></div></div>
+    <div id="vig"></div>
+    <div id="infectFx"></div>
+  </div>
+
+  <div id="touch" class="hidden"></div>
+
+  <div id="rotate">
+    <div class="rico"></div>
+    <div class="rt">请横屏游玩</div>
+    <div class="rs">手机版按键按横屏排布：左半屏摇杆移动，右半屏拖动转视角。<br>转成横屏后自动继续。</div>
+  </div>
+
+  <div id="menu" class="screen">
+    <div class="menuBox">
+      <div class="brand">
+        <div class="logo" id="brandLogo">CROSSFIRE · 模式合集</div>
+        <h1 id="brandTitle">生化金字塔</h1>
+        <div class="sub2" id="brandSub">PYRAMID · INFECTION</div>
+        <p class="story" id="brandStory">法老墓穴深处泄漏了 G 病毒。八名佣兵被困在金字塔区，
+          感染在黑暗中扩散——撑过倒计时，或者成为它们的一员。
+          当最后的人类倒下，<b>幽灵猎手</b>会觉醒。</p>
+        <div class="keys pcOnly" id="keysPc">
+          <div><kbd>W A S D</kbd> 移动 <kbd>Shift</kbd> 静步 <kbd>Ctrl</kbd> 蹲下</div>
+          <div><kbd>鼠标左键</kbd> 射击 <kbd>R</kbd> 换弹 <kbd>1-4</kbd> 切换武器</div>
+          <div><kbd>空格</kbd> 跳跃 <kbd>V</kbd> 第一/第三人称 <kbd>Tab</kbd> 计分板</div>
+          <div><kbd>Esc</kbd> 暂停 <kbd>E</kbd> 拾取补给箱</div>
+        </div>
+        <div class="keys touchOnly hidden" id="keysTouch">
+          <div>左半屏摇杆移动，右半屏拖动转视角</div>
+          <div>右下<b>开火</b>按住连射，<b>镜</b>开镜，<b>跳</b><b>蹲</b>动作</div>
+          <div><b>主/副/刀/箱</b> 切换武器与拾取，<b>视</b> 切视角，<b>≡</b> 暂停</div>
+        </div>
+        <div id="touchNote" class="hidden">手机版：左半屏摇杆 · 右半屏转视角 · 建议横屏</div>
+      </div>
+
+      <div class="panel">
+        <div class="opt"><div class="lab">游戏模式</div>
+          <div class="modes" id="modeSel">
+            <button class="mcard" data-m="bio"><b>生化模式</b><small>生化金字塔 · 感染 / 幽灵猎手</small></button>
+            <button class="mcard" data-m="tdm"><b>团队竞技</b><small>运输船 · 保卫者 vs 潜伏者</small></button>
+          </div>
+          <a class="classic" href="cf.html" target="_blank" rel="noopener">想玩最初那版单文件运输船？点这里直接开 ↗</a>
+        </div>
+        <div class="opt"><div class="lab" id="teamLab">你的阵营</div>
+          <div class="seg" data-k="team">
+            <button data-v="human"><span class="tn">人类佣兵</span><small>默认</small></button>
+            <button data-v="ghost"><span class="tn">幽灵</span><small>反向体验</small></button>
+          </div>
+        </div>
+        <div class="opt"><div class="lab">对局人数</div>
+          <div class="seg" data-k="size">
+            <button data-v="6">6</button><button data-v="8">8</button><button data-v="12">12</button>
+          </div>
+        </div>
+        <div class="opt modeTdm hidden"><div class="lab">击杀目标</div>
+          <div class="seg" data-k="limit">
+            <button data-v="20">20</button><button data-v="30">30</button><button data-v="50">50</button>
+          </div>
+        </div>
+        <div class="opt"><div class="lab">难度</div>
+          <div class="seg" data-k="diff">
+            <button data-v="easy">新兵</button><button data-v="normal">普通</button><button data-v="hard">老兵</button>
+          </div>
+        </div>
+        <div class="opt"><div class="lab">回合时长</div>
+          <div class="seg" data-k="round">
+            <button data-v="120">2 分钟</button><button data-v="180">3 分钟</button><button data-v="300">5 分钟</button>
+          </div>
+        </div>
+        <div class="opt"><div class="lab">画质</div>
+          <div class="seg" data-k="quality">
+            <button data-v="low">流畅</button><button data-v="mid">均衡</button><button data-v="high">精细</button>
+          </div>
+        </div>
+        <div class="opt pcOnly"><div class="lab">鼠标灵敏度</div>
+          <div class="slider" data-k="sens"><input type="range" min="0.2" max="3" step="0.05"><span></span></div>
+        </div>
+        <div class="opt touchOnly"><div class="lab">触屏灵敏度</div>
+          <div class="slider" data-k="tsens"><input type="range" min="0.3" max="3" step="0.05"><span></span></div>
+        </div>
+        <div class="opt"><div class="lab">视角</div>
+          <div class="seg" data-k="view">
+            <button data-v="0">第一人称<small>默认</small></button><button data-v="1">第三人称<small>越肩</small></button>
+          </div>
+        </div>
+        <div class="opt"><div class="lab">视野 FOV</div>
+          <div class="slider" data-k="fov"><input type="range" min="65" max="100" step="1"><span></span></div>
+        </div>
+        <div class="opt"><div class="lab">音量</div>
+          <div class="slider" data-k="vol"><input type="range" min="0" max="1" step="0.05"><span></span></div>
+        </div>
+        <button class="go" id="btnStart">开 始 游 戏</button>
+        <div class="note pcOnly">点击开始后鼠标将被锁定，按 Esc 暂停。画质切换会重新加载页面。</div>
+        <div class="note touchOnly">开始后左半屏出现摇杆，右半屏拖动转视角，右下「开火」，「≡」暂停。默认横屏：点开始会自动请求横屏全屏（iOS 不支持锁方向，请手动转屏）。</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="loading" class="screen">
+    <div class="loadBox">
+      <h2 id="loadTitle">载入墓穴</h2>
+      <div class="bar"><i id="loadFill"></i></div>
+      <div id="loadTxt">准备中…</div>
+    </div>
+  </div>
+
+  <div id="pause" class="screen hidden">
+    <div class="pauseBox">
+      <h2>暂 停</h2>
+      <div class="opt pcOnly"><div class="lab">鼠标灵敏度</div><div class="slider" data-k="sens"><input type="range" min="0.2" max="3" step="0.05"><span></span></div></div>
+      <div class="opt touchOnly"><div class="lab">触屏灵敏度</div><div class="slider" data-k="tsens"><input type="range" min="0.3" max="3" step="0.05"><span></span></div></div>
+      <div class="opt"><div class="lab">视角</div><div class="seg" data-k="view"><button data-v="0">第一人称<small>默认</small></button><button data-v="1">第三人称<small>越肩</small></button></div></div>
+      <div class="opt"><div class="lab">视野 FOV</div><div class="slider" data-k="fov"><input type="range" min="65" max="100" step="1"><span></span></div></div>
+      <div class="opt"><div class="lab">音量</div><div class="slider" data-k="vol"><input type="range" min="0" max="1" step="0.05"><span></span></div></div>
+      <button class="go" id="btnResume">继 续</button><button class="go sec" id="btnQuit" style="margin-top:10px">退回到主菜单</button>
+    </div>
+  </div>
+
+  <div id="end" class="screen hidden">
+    <div class="endBox">
+      <h2 id="endTitle">人类胜利</h2>
+      <div class="sub" id="endSub">幽灵未能感染所有人</div>
+      <div class="stats" id="endStats"></div>
+      <div class="row2">
+        <button class="go" id="btnAgain">再来一局</button>
+        <button class="go sec" id="btnMenu">返回菜单</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="board" class="hidden"><div class="bTitle">计分板</div><table id="boardTbl"></table></div>
+  <div id="toast"></div>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,102 @@
+export type WType = 'rifle' | 'smg' | 'sniper' | 'shotgun' | 'mg' | 'pistol' | 'melee' | 'grenade';
+
+export interface WDef {
+  id: string;
+  name: string;
+  type: WType;
+  slot: 1 | 2 | 3 | 4;
+  mag: number;
+  reserve: number;
+  /** 每分钟射速；近战为每秒次数 */
+  rpm: number;
+  reload: number;
+  auto: boolean;
+  dmg: number;
+  headMul: number;
+  legMul: number;
+  pellets: number;
+  range: number;
+  /** 超出该距离开始衰减 */
+  falloff: number;
+  minMul: number;
+  /** 腰射散布（弧度） */
+  spread: number;
+  adsSpread: number;
+  recoil: number;
+  ads: boolean;
+  scope: boolean;
+  meleeRange: number;
+  /** 命中即感染（幽灵武器） */
+  infect?: boolean;
+  /** 可永久击杀幽灵（猎手） */
+  slay?: boolean;
+  supplyOnly?: boolean;
+  heroOnly?: boolean;
+  /** 开火减速（加特林） */
+  slow?: number;
+  color: number;
+}
+
+export const WEAPONS: Record<string, WDef> = {
+  m4a1: { id: 'm4a1', name: 'M4A1', type: 'rifle', slot: 1, mag: 30, reserve: 90, rpm: 700, reload: 2.1, auto: true, dmg: 32, headMul: 3.2, legMul: .75, pellets: 1, range: 90, falloff: 34, minMul: .55, spread: .017, adsSpread: .004, recoil: .011, ads: true, scope: false, meleeRange: 0, color: 0x6f7d88 },
+  ak47: { id: 'ak47', name: 'AK47', type: 'rifle', slot: 1, mag: 30, reserve: 90, rpm: 600, reload: 2.3, auto: true, dmg: 37, headMul: 3.4, legMul: .7, pellets: 1, range: 90, falloff: 30, minMul: .5, spread: .023, adsSpread: .006, recoil: .017, ads: true, scope: false, meleeRange: 0, color: 0x8a5a2b },
+  scar: { id: 'scar', name: 'SCAR-L', type: 'rifle', slot: 1, mag: 30, reserve: 90, rpm: 640, reload: 2.2, auto: true, dmg: 40, headMul: 3.4, legMul: .8, pellets: 1, range: 100, falloff: 40, minMul: .6, spread: .019, adsSpread: .004, recoil: .014, ads: true, scope: false, meleeRange: 0, color: 0x4c5560 },
+  mp5: { id: 'mp5', name: 'MP5', type: 'smg', slot: 1, mag: 30, reserve: 120, rpm: 920, reload: 1.9, auto: true, dmg: 24, headMul: 2.8, legMul: .7, pellets: 1, range: 60, falloff: 20, minMul: .45, spread: .021, adsSpread: .007, recoil: .008, ads: true, scope: false, meleeRange: 0, color: 0x3f444a },
+  p90: { id: 'p90', name: 'P90', type: 'smg', slot: 1, mag: 50, reserve: 150, rpm: 890, reload: 2.4, auto: true, dmg: 22, headMul: 2.6, legMul: .7, pellets: 1, range: 55, falloff: 18, minMul: .4, spread: .024, adsSpread: .008, recoil: .007, ads: true, scope: false, meleeRange: 0, color: 0x4a4f56 },
+  awm: { id: 'awm', name: 'AWM', type: 'sniper', slot: 1, mag: 10, reserve: 30, rpm: 42, reload: 3.4, auto: false, dmg: 150, headMul: 2.2, legMul: .8, pellets: 1, range: 160, falloff: 200, minMul: 1, spread: .03, adsSpread: .0004, recoil: .05, ads: true, scope: true, meleeRange: 0, color: 0x2f4a3a },
+  barrett: { id: 'barrett', name: '巴雷特-毁灭', type: 'sniper', slot: 1, mag: 10, reserve: 20, rpm: 33, reload: 3.8, auto: false, dmg: 215, headMul: 2, legMul: .9, pellets: 1, range: 180, falloff: 200, minMul: 1, spread: .034, adsSpread: .0003, recoil: .07, ads: true, scope: true, meleeRange: 0, supplyOnly: true, color: 0x3b3b40 },
+  aa12: { id: 'aa12', name: 'AA-12', type: 'shotgun', slot: 1, mag: 20, reserve: 60, rpm: 300, reload: 3.2, auto: true, dmg: 21, headMul: 1.8, legMul: .9, pellets: 9, range: 34, falloff: 12, minMul: .25, spread: .07, adsSpread: .055, recoil: .026, ads: false, scope: false, meleeRange: 0, supplyOnly: true, color: 0x555049 },
+  m134: { id: 'm134', name: 'M134 加特林', type: 'mg', slot: 1, mag: 150, reserve: 450, rpm: 2800, reload: 4.6, auto: true, dmg: 27, headMul: 2.4, legMul: .8, pellets: 1, range: 80, falloff: 45, minMul: .5, spread: .03, adsSpread: .02, recoil: .009, ads: false, scope: false, meleeRange: 0, supplyOnly: true, slow: .45, color: 0x4b4f55 },
+  deagle: { id: 'deagle', name: '沙漠之鹰', type: 'pistol', slot: 2, mag: 7, reserve: 35, rpm: 320, reload: 1.8, auto: false, dmg: 72, headMul: 3, legMul: .8, pellets: 1, range: 55, falloff: 22, minMul: .5, spread: .016, adsSpread: .005, recoil: .02, ads: true, scope: false, meleeRange: 0, color: 0xb0a487 },
+  knife: { id: 'knife', name: '军刀', type: 'melee', slot: 3, mag: 0, reserve: 0, rpm: 110, reload: 0, auto: false, dmg: 78, headMul: 2.6, legMul: 1, pellets: 1, range: 0, falloff: 0, minMul: 1, spread: 0, adsSpread: 0, recoil: .004, ads: false, scope: false, meleeRange: 2.5, color: 0xc9ced4 },
+  machete: { id: 'machete', name: '尼泊尔军刀', type: 'melee', slot: 3, mag: 0, reserve: 0, rpm: 85, reload: 0, auto: false, dmg: 125, headMul: 2.6, legMul: 1, pellets: 1, range: 0, falloff: 0, minMul: 1, spread: 0, adsSpread: 0, recoil: .006, ads: false, scope: false, meleeRange: 2.7, color: 0xd6d9dd },
+  hero: { id: 'hero', name: '猎手双持砍刀', type: 'melee', slot: 3, mag: 0, reserve: 0, rpm: 105, reload: 0, auto: false, dmg: 340, headMul: 1.8, legMul: 1.1, pellets: 1, range: 0, falloff: 0, minMul: 1, spread: 0, adsSpread: 0, recoil: .002, ads: false, scope: false, meleeRange: 3.4, slay: true, heroOnly: true, color: 0xffd25a },
+  he: { id: 'he', name: '高爆手雷', type: 'grenade', slot: 4, mag: 1, reserve: 2, rpm: 45, reload: 0, auto: false, dmg: 150, headMul: 1, legMul: 1, pellets: 1, range: 40, falloff: 0, minMul: 1, spread: 0, adsSpread: 0, recoil: 0, ads: false, scope: false, meleeRange: 0, color: 0x4a5a3a },
+  claw: { id: 'claw', name: '幽灵爪', type: 'melee', slot: 3, mag: 0, reserve: 0, rpm: 78, reload: 0, auto: false, dmg: 45, headMul: 1, legMul: 1, pellets: 1, range: 0, falloff: 0, minMul: 1, spread: 0, adsSpread: 0, recoil: 0, ads: false, scope: false, meleeRange: 2.6, infect: true, color: 0x7ee36a },
+  redclaw: { id: 'redclaw', name: '猩红之爪', type: 'melee', slot: 3, mag: 0, reserve: 0, rpm: 96, reload: 0, auto: false, dmg: 58, headMul: 1, legMul: 1, pellets: 1, range: 0, falloff: 0, minMul: 1, spread: 0, adsSpread: 0, recoil: 0, ads: false, scope: false, meleeRange: 2.8, infect: true, color: 0xe0524a },
+  mother: { id: 'mother', name: '母体之爪', type: 'melee', slot: 3, mag: 0, reserve: 0, rpm: 70, reload: 0, auto: false, dmg: 95, headMul: 1, legMul: 1, pellets: 1, range: 0, falloff: 0, minMul: 1, spread: 0, adsSpread: 0, recoil: 0, ads: false, scope: false, meleeRange: 3.1, infect: true, color: 0xb45ae0 }
+};
+
+/** 运行时枪械状态 */
+export class Gun {
+  def: WDef;
+  mag: number;
+  reserve: number;
+  next = 0;
+  reloadEnd = -1;
+  /** 连续射击累计的散布 */
+  heat = 0;
+  constructor(id: string) {
+    this.def = WEAPONS[id];
+    this.mag = this.def.mag;
+    this.reserve = this.def.reserve;
+  }
+  get reloading() {
+    return this.reloadEnd >= 0;
+  }
+  interval() {
+    return 60 / this.def.rpm;
+  }
+  /** 当前弹道散布（弧度） */
+  cone(ads: boolean, moving: number, crouch: boolean) {
+    const d = this.def;
+    if (d.type === 'melee' || d.type === 'grenade') return 0;
+    const base = ads ? d.adsSpread : d.spread;
+    const mob = moving > 4.2 ? .012 : moving > 0.4 ? .006 : 0;
+    return base * (crouch && !ads ? .72 : 1) + mob + this.heat * (ads ? .35 : 1);
+  }
+  damageAt(dist: number) {
+    const d = this.def;
+    if (dist <= d.falloff) return d.dmg;
+    const t = Math.min(1, (dist - d.falloff) / Math.max(1, d.range - d.falloff));
+    return d.dmg * (1 - t * (1 - d.minMul));
+  }
+  canFire(now: number) {
+    const d = this.def;
+    if (d.type === 'melee' || d.type === 'grenade') return now >= this.next;
+    return now >= this.next && !this.reloading && this.mag > 0;
+  }
+}
+
+export const HUMAN_LOADOUT = ['m4a1', 'deagle', 'knife', 'he'];
+export const SUPPLY_WEAPONS = ['barrett', 'aa12', 'm134', 'machete'];
