@@ -262,6 +262,27 @@ const T_INJECT = () => {
   ok('F 命中计入伤害与得分', after.dmg > 60 && after.score >= after.dmg, 'dmg=' + after.dmg + ' score=' + after.score + ' 距=' + shotDist);
   ok('F 命中反馈（hitmarker）已触发', after.hit === true, 'sawHit=' + after.hit);
 
+  // 视角与弹道一致性：相机朝向必须和 forward() 同向（这里历史上上下反过）
+  const align = await p.evaluate(() => {
+    const m = window.__g.game, cam = window.__g.engine.camera, V = m.local.pos.constructor;
+    const out = [];
+    const v0 = m.viewMode, a0 = m.local.ads, s0 = m.local.scoped;
+    for (const view of [0, 1]) {
+      m.viewMode = view;
+      for (const pitch of [.4, -.4]) {
+        m.local.pitch = pitch; m.local.punchP = 0; m.local.punchY = 0;
+        m.local.yaw = .3; m.local.ads = false; m.local.scoped = false;
+        m.update(1 / 60);
+        const f = m.local.forward(new V(0, 0, 0));
+        const c = cam.getWorldDirection(new V(0, 0, 0));
+        out.push({ view, pitch: +pitch.toFixed(1), dot: +(f.x * c.x + f.y * c.y + f.z * c.z).toFixed(4), dy: +(f.y - c.y).toFixed(4) });
+      }
+    }
+    m.viewMode = v0; m.local.ads = a0; m.local.scoped = s0;
+    return out;
+  });
+  ok('F 视角与弹道同向（俯仰不反）', align.every(a => a.dot > .995 && Math.abs(a.dy) < .02), JSON.stringify(align));
+
   // G 武器数值：爆头倍率 / 距离衰减 / 开镜蹲射散布
   const math = await p.evaluate(async () => {
     const mod = await import('/src/game/weapons.ts');

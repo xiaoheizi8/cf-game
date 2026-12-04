@@ -1286,8 +1286,10 @@ export class Game {
       }
       cam.position.copy(eye).add(new THREE.Vector3(0, bob, 0));
       cam.rotation.set(0, 0, 0);
+      // 相机必须和 Actor.forward() 同向：forward.y = sin(pitch+punchP)，
+      // three.js 里 rotation.x 正值也是抬头 —— 符号要一致，否则「看到的」和「打出去的」上下颠倒。
       cam.rotateY(a.yaw + a.punchY);
-      cam.rotateX(-(a.pitch + a.punchP));
+      cam.rotateX(a.pitch + a.punchP);
       cam.rotateZ(this.camRoll);
       if (this.vm) {
         const sway = Math.sin(performance.now() / 700) * .006 * adsK;
