@@ -18,6 +18,18 @@ npm run preview
 打开就是模式大厅，选模式 → 开始 → 载入 → 对局；结算里「再来一局」沿用当前模式。
 直链参数：`?mode=bio|tdm`、`?touch=1`（强制触屏布局）、`?lock=1`（跳过鼠标锁定请求，方便自动化）。
 
+## 在线部署（GitHub Pages）
+
+`.github/workflows/deploy.yml` 每次推 `main` 会跑 `npm ci` → `tsc --noEmit && vite build` → 把 `dist/` 发布到 Pages：
+**https://xiaoheizi8.github.io/cf-game/**
+
+首次要仓库所有者开一次开关（这一步 GitHub 不允许任何自动化工具代劳）：
+**Settings → Pages → Build and deployment → Source 选 `GitHub Actions` → Save**，
+然后去 Actions 把最新那次红掉的 run 点 `Re-run all jobs` 就绿了。
+
+构建产物是相对路径（`base: './'`），所以在项目页子路径 `/cf-game/` 下也能正常加载；
+经典版 `cf.html` 一起发上去，大厅里那行链接照样能点。
+
 ## 模式
 
 ### 生化模式 · 生化金字塔
