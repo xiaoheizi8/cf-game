@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { World } from '../world/collide';
 import { Gun, WEAPONS, type WDef } from './weapons';
 
@@ -30,13 +31,20 @@ const PAL: Record<Fx, { skin: number; cloth: number; acc: number; glow: number }
 export const GLOW: Record<Fx, number> = { human: 0xff6a5a, hero: 0xffd25a, ghost: 0x7ee36a, red: 0xff5a4a, mother: 0xc25aff, merc: 0xff6a5a };
 
 type Rig = {
-  head: THREE.Mesh;
-  torso: THREE.Mesh;
+  head: THREE.Object3D;
+  torso: THREE.Object3D;
   armL: THREE.Group;
   armR: THREE.Group;
   legL: THREE.Group;
   legR: THREE.Group;
-  acc: THREE.Mesh;
+  foreL: THREE.Group;
+  foreR: THREE.Group;
+  /** 手部挂点：武器只挂这里，避免随前臂枢轴翻转而被上臂挡住 */
+  handL: THREE.Group;
+  handR: THREE.Group;
+  shinL: THREE.Group;
+  shinR: THREE.Group;
+  acc: THREE.Object3D;
   glow: THREE.PointLight | null;
 };
 
@@ -102,6 +110,25 @@ export class Actor {
   wantJump = false;
   scan = 0;
   infBy = 0;
+  /** 挥击动画剩余时间（melee 时置为 .22） */
+  swingT = 0;
+  /** 飞扑剩余时间：期间爪击距离更远、双臂张开 */
+  leapT = 0;
+  /** 无敌剩余时间（猎手觉醒、重生保护） */
+  iframe = 0;
+  /** 感染成功次数（结算用） */
+  infections = 0;
+  streak = 0;
+  bestStreak = 0;
+  /** 侧倾（跑动转向 / 落地），姿态里做滚转 */
+  lean = 0;
+  /** 受击硬直剩余时间（damage() 置 .12），姿态里做后仰 */
+  hitT = 0;
+  /** 落地缓冲剩余时间 */
+  landT = 0;
+  /** 待机呼吸偏移（只作用于头部位置） */
+  breath = 0;
+  private wasGround = true;
 
   constructor(name: string, fx: Fx) {
     this.name = name;
@@ -202,27 +229,100 @@ export class Actor {
     this.punchP *= Math.max(0, 1 - dt * 6.5);
     this.punchY *= Math.max(0, 1 - dt * 6.5);
     this.slow = Math.max(0, this.slow - dt * .8);
+    this.swingT = Math.max(0, this.swingT - dt);
+    this.leapT = Math.max(0, this.leapT - dt);
+    this.iframe = Math.max(0, this.iframe - dt);
+    this.hitT = Math.max(0, this.hitT - dt);
+    this.landT = Math.max(0, this.landT - dt);
+    if (res.onGround && !this.wasGround) {
+      const fall = Math.max(0, -d.y / Math.max(dt, .0001));
+      this.landT = THREE.MathUtils.clamp((fall - 5) * .02, .06, .3);
+    }
+    this.wasGround = res.onGround;
+    // 侧倾：把速度投到右手方向，跑动/平移时身体自然外倾
+    const lat = this.vel.x * Math.cos(this.yaw) - this.vel.z * Math.sin(this.yaw);
+    const lt = THREE.MathUtils.clamp(lat * .035, -.2, .2);
+    this.lean += (lt - this.lean) * Math.min(1, dt * 7);
     return res;
   }
 
   /** 视觉姿态 */
   pose(dt: number) {
     const f = FX[this.fx];
+    const sol = SOLDIER[this.fx];
+    const p = this.parts;
     this.root.position.copy(this.pos);
-    this.root.rotation.y = this.yaw + Math.PI;
+    // 模型正面是局部 -z（枪口/面部细节都在 -z），Ry(yaw) 把 -z 转到逻辑前方 (-sin yaw, -cos yaw)
+    this.root.rotation.set(0, this.yaw, 0);
     const s = f.scale;
     this.root.scale.set(s, s, s);
-    const sw = Math.sin(this.walkPhase) * Math.min(1, this.speedNow / 4.5);
-    const air = !this.onGround ? .5 : 0;
-    const p = this.parts;
-    p.legL.rotation.x = sw * .8 + air * .5;
-    p.legR.rotation.x = -sw * .8 - air * .3;
-    p.armL.rotation.x = -sw * .6 + air * .8 + (SOLDIER[this.fx] ? -.3 : -.9);
-    p.armR.rotation.x = sw * .6 + air * .8 + (SOLDIER[this.fx] ? -.35 : -1.1);
-    p.torso.rotation.x = f.hunch + (this.crouch ? .28 : 0);
-    p.head.rotation.x = -f.hunch * .8 + THREE.MathUtils.clamp(this.pitch, -1, 1) * .35;
-    this.root.position.y -= 0.0;
-    if (p.glow) p.glow.intensity = 2.4 + Math.sin(performance.now() / 260) * .8;
+    const spd = Math.min(1, this.speedNow / (f.speed * .8));
+    const raw = this.speedNow / f.speed;
+    const sw = Math.sin(this.walkPhase * 2) * spd;
+    const air = !this.onGround ? 1 : 0;
+    const cr = this.crouch ? 1 : 0;
+    const land = this.landT > 0 ? this.landT / .3 : 0;
+    const hit = this.hitT > 0 ? this.hitT / .12 : 0;
+    const rush = raw > 1.06 ? 1 : 0;
+    const rl = this.guns.length && this.gun.reloading ? 1 : 0;
+    const pitch = THREE.MathUtils.clamp(this.pitch, -1, 1);
+    // 挥击进度 0→1（swingT 由 melee() 置 .22）
+    const sg = this.swingT > 0 ? 1 - this.swingT / .22 : 0;
+
+    // 蹲伏 / 落地只压低上半身（髋部枢轴基准 .82），脚不能跟着下沉，否则整只模型陷进地里
+    p.torso.position.y = .82 - cr * .24 - land * .1;
+
+    // 约定：绕 x 正角 = 肢体向前摆（局部 -z 为模型正前方）
+    // 因此「向下」的腿/臂正角抬起向前；「向上」的躯干/头正角会后仰，前倾要用负角。
+    p.legL.rotation.x = sw * .62 + air * .45 - cr * .3 + land * .25;
+    p.legR.rotation.x = -sw * .62 - air * .25 - cr * .3 + land * .25;
+    p.shinL.rotation.x = -(Math.max(0, -sw * .5) + air * .8 + cr * .6 + land * .55 + .06);
+    p.shinR.rotation.x = -(Math.max(0, sw * .5) + air * .5 + cr * .6 + land * .55 + .06);
+
+    // 躯干前倾（驼背 / 蹲伏 / 跑动 / 落地），受击时后仰
+    const leanF = -(f.hunch * 1.5 + cr * .28 + spd * (sol ? .12 : .22) + land * .3 + rush * .14) + hit * .26;
+    p.torso.rotation.x = leanF;
+    p.torso.rotation.z = this.lean * (sol ? .55 : .3) + hit * .12;
+    p.torso.rotation.y = this.fx === 'hero' ? Math.sin(performance.now() / 500) * .03 : hit * .1;
+    // 待机呼吸放在头部位置（torso.position 是髋部枢轴 .82，不能拿来当偏移用）
+    this.breath = spd < .05 && !air ? Math.sin(performance.now() / 900) * .01 : 0;
+
+    if (sol) {
+      // 双手据枪：上臂前抬 + 肘弯把手送到胸前，手部再抵消整条手臂的旋转，
+      // 这样枪身始终水平并跟随俯仰，而不是像之前那样竖起来朝天。
+      const aim = (this.ads || this.scoped) ? 1 : .45;
+      const kick = this.guns.length ? Math.min(1, this.gun.heat) * .16 : 0;
+      const aR = .42 + aim * .26 + rl * .5 - sg * .3;
+      const fR = 1.0 + aim * .22 - sg * .8 + rl * .45;
+      p.armR.rotation.x = aR;
+      p.armR.rotation.z = .12 - aim * .05 + rl * .18;
+      p.foreR.rotation.x = fR;
+      p.handR.rotation.x = -(aR + fR) + .06 + pitch * .55 - kick * 1.4;
+      p.handR.rotation.z = rl * .3;
+      const aL = .52 + aim * .3 - rl * .25;
+      const fL = .92 + aim * .18 - rl * .5;
+      p.armL.rotation.x = aL;
+      p.armL.rotation.z = -.26 + aim * .1 + rl * .45;
+      p.foreL.rotation.x = fL;
+      p.handL.rotation.x = -(aL + fL) + .12 + pitch * .45;
+    } else {
+      // 幽灵：双臂前伸探抓，挥击时整条手臂劈下，飞扑时张开
+      const spread = this.leapT > 0 ? .95 : 0;
+      p.armR.rotation.x = 1.05 + pitch * .3 - sg * .95 - spread * .35 - rush * .15;
+      p.armR.rotation.z = .26 + spread * .8;
+      p.foreR.rotation.x = .35 + sg * 1.15 - spread * .3;
+      p.armL.rotation.x = .95 + pitch * .3 - sg * .5 - spread * .3 - rush * .15;
+      p.armL.rotation.z = -.26 - spread * .8;
+      p.foreL.rotation.x = .3 + sg * .8 - spread * .3;
+      p.handR.rotation.x = sg * .4;
+      p.handL.rotation.x = sg * .3;
+    }
+
+    p.head.rotation.x = -leanF * .55 + pitch * .5 + (sol ? 0 : .08) + rl * .2 - hit * .12;
+    p.head.position.y = .6 + this.breath;
+    p.head.rotation.y = THREE.MathUtils.clamp(this.lean * .7, -.3, .3);
+    if (p.glow) p.glow.intensity = (this.fx === 'hero' ? 4.4 : 2.4) + Math.sin(performance.now() / 260) * .8;
+    void dt;
   }
 
   hide() {
@@ -230,59 +330,239 @@ export class Actor {
   }
 }
 
-function box(w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material, parent: THREE.Object3D) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-  m.position.set(x, y, z);
-  m.castShadow = true;
-  parent.add(m);
-  return m;
+// ---------------------------------------------------------------- 建模：几何烘焙
+type Piece = { g: THREE.BufferGeometry; m: THREE.Matrix4; c: number };
+
+function at(x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): THREE.Matrix4 {
+  return new THREE.Matrix4().compose(
+    new THREE.Vector3(x, y, z),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+    new THREE.Vector3(1, 1, 1)
+  );
 }
+
+/** 一批带颜色的方块 → 一个带顶点色的网格：细节翻倍，draw call 反而更少 */
+function bake(pieces: Piece[], mat: THREE.Material): THREE.Mesh {
+  const gs: THREE.BufferGeometry[] = [];
+  for (const p of pieces) {
+    const g = p.g.applyMatrix4(p.m);
+    const n = g.attributes.position.count;
+    const col = new THREE.Color(p.c);
+    const arr = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { arr[i * 3] = col.r; arr[i * 3 + 1] = col.g; arr[i * 3 + 2] = col.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    gs.push(g);
+  }
+  const merged = gs.length > 1 ? (mergeGeometries(gs, false) || gs[0]) : gs[0];
+  for (const g of gs) if (g !== merged) g.dispose();
+  const mesh = new THREE.Mesh(merged, mat);
+  mesh.castShadow = true;
+  return mesh;
+}
+
+function parts() {
+  const ps: Piece[] = [];
+  return {
+    b(w: number, h: number, d: number, x: number, y: number, z: number, c: number, rx = 0, ry = 0, rz = 0) {
+      ps.push({ g: new THREE.BoxGeometry(w, h, d), m: at(x, y, z, rx, ry, rz), c });
+      return this;
+    },
+    take(parent: THREE.Object3D, mat: THREE.Material) {
+      const m = bake(ps, mat);
+      parent.add(m);
+      ps.length = 0;
+      return m;
+    },
+    get n() { return ps.length; }
+  };
+}
+
+const DK = 0x1b1f24, MT = 0x2b2f34, WOOD = 0x3a2f26, GOLD = 0xffd25a, BONE = 0xf2eee2;
 
 function buildRig(root: THREE.Group, fx: Fx, mats: THREE.MeshLambertMaterial[]) {
   const c = PAL[fx];
-  const mk = (col: number, emissive = 0) => {
-    const m = new THREE.MeshLambertMaterial({ color: col, emissive, emissiveIntensity: emissive ? .55 : 0 });
-    mats.push(m);
-    return m;
-  };
-  const skin = mk(c.skin), cloth = mk(c.cloth), acc = mk(c.acc);
-  const glowMat = c.glow ? mk(c.glow, c.glow) : acc;
+  const sol = SOLDIER[fx];
+  const hero = fx === 'hero';
+  const mother = fx === 'mother';
+  const red = fx === 'red';
+  const lit = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const emis = new THREE.MeshBasicMaterial({ vertexColors: true });
+  mats.push(lit);
+  const SK = c.skin, CL = c.cloth, AC = c.acc, GL = c.glow;
+
   const body = new THREE.Group();
   root.add(body);
-  const head = box(.26, .28, .26, 0, 1.5, 0, SOLDIER[fx] ? skin : glowMat, body);
-  const helm = box(.3, .16, .3, 0, 1.62, 0, acc, body);
-  if (!SOLDIER[fx]) helm.visible = false;
-  const torso = box(.5, .6, .3, 0, 1.12, 0, cloth, body);
-  box(.52, .12, .32, 0, .8, 0, acc, body);
-  const vest = box(.52, .34, .34, 0, 1.2, 0, SOLDIER[fx] ? acc : glowMat, body);
-  vest.visible = SOLDIER[fx];
-  const armL = new THREE.Group();
-  armL.position.set(-.32, 1.36, 0);
-  body.add(armL);
-  box(.15, .58, .15, 0, -.28, 0, cloth, armL);
-  box(.16, .12, .16, 0, -.6, 0, skin, armL);
-  const armR = new THREE.Group();
-  armR.position.set(.32, 1.36, 0);
-  body.add(armR);
-  box(.15, .58, .15, 0, -.28, 0, cloth, armR);
-  box(.16, .12, .16, 0, -.6, 0, skin, armR);
-  const legL = new THREE.Group();
-  legL.position.set(-.13, .78, 0);
-  body.add(legL);
-  box(.18, .74, .18, 0, -.36, 0, SOLDIER[fx] ? acc : cloth, legL);
-  box(.2, .1, .26, 0, -.74, .03, acc, legL);
-  const legR = new THREE.Group();
-  legR.position.set(.13, .78, 0);
-  body.add(legR);
-  box(.18, .74, .18, 0, -.36, 0, SOLDIER[fx] ? acc : cloth, legR);
-  box(.2, .1, .26, 0, -.74, .03, acc, legR);
-  // 武器块（跟随右手）
-  const acc2 = box(.09, .09, .7, .06, -.62, -.3, mk(0x2b2f34), armR);
-  if (!SOLDIER[fx]) {
-    acc2.visible = false;
-    box(.08, .5, .08, -.02, -.75, -.2, glowMat, armL);
-    box(.08, .55, .08, .02, -.8, -.22, glowMat, armR);
+
+  // ---- 躯干（枢轴在髋部：驼背 / 前倾 / 侧倾 / 呼吸都绕这里）----
+  const torso = new THREE.Group();
+  torso.position.set(0, .82, 0);
+  body.add(torso);
+  const T = parts(), E = parts();
+  if (sol) {
+    const pad = hero ? GOLD : AC;
+    T.b(.46, .42, .28, 0, .38, 0, CL)          // 胸腔
+     .b(.5, .32, .34, 0, .4, -.005, AC)        // 背心
+     .b(.3, .2, .05, 0, .46, -.19, hero ? GOLD : DK)   // 防弹插板
+     .b(.1, .14, .07, -.15, .21, -.19, CL)     // 弹匣袋
+     .b(.1, .14, .07, 0, .21, -.19, CL)
+     .b(.1, .14, .07, .15, .21, -.19, CL)
+     .b(.4, .2, .28, 0, -.08, 0, CL)           // 腰
+     .b(.52, .09, .34, 0, .02, 0, DK)          // 腰带
+     .b(.11, .13, .1, -.19, .02, .16, AC)      // 侧包
+     .b(.11, .13, .1, .19, .02, .16, AC)
+     .b(.36, .3, .16, 0, .36, .22, CL)          // 背包
+     .b(.36, .08, .1, 0, .54, .23, AC)          // 睡垫
+     .b(.3, .09, .26, 0, .6, 0, CL)             // 领口
+     .b(.13, .16, .26, -.3, .52, 0, pad)        // 肩甲
+     .b(.13, .16, .26, .3, .52, 0, pad)
+     .b(.08, .12, .06, .2, .5, .14, DK);        // 电台
+    if (hero) {
+      T.b(.09, .3, .06, -.24, .48, .2, GOLD, -.25, 0, .3)
+       .b(.09, .3, .06, .24, .48, .2, GOLD, -.25, 0, -.3)
+       .b(.14, .1, .3, 0, .56, .26, GOLD);
+      E.b(.34, .04, .02, 0, .3, -.185, GOLD).b(.06, .3, .02, 0, .3, -.185, GOLD);
+    }
+  } else {
+    const thin = red ? .88 : 1;
+    T.b(.44 * thin, .44, .3, 0, .32, -.02, SK)
+     .b(.34 * thin, .2, .24, 0, 0, .01, SK)
+     .b(.3, .12, .22, 0, .54, .06, SK)
+     .b(.2, .1, .18, -.18, .48, .04, SK)
+     .b(.2, .1, .18, .18, .48, .04, SK);
+    for (let i = 0; i < 4; i++) {              // 背脊骨刺
+      const h = mother ? .2 : .12;
+      T.b(.08, h, .13, 0, .18 + i * .13 + h / 2, .15, SK, -.4);
+    }
+    if (mother) {
+      T.b(.1, .34, .1, -.16, .68, .1, SK, -.3, 0, .25)
+       .b(.1, .34, .1, .16, .68, .1, SK, -.3, 0, -.25);
+    }
+    for (let i = 0; i < 3; i++) E.b(.32 * thin, .035, .03, 0, .22 + i * .12, -.16, GL);
+    E.b(.1, .1, .03, 0, .42, -.16, GL);
   }
-  return { head, torso, armL, armR, legL, legR, acc: acc2, glow: null as THREE.PointLight | null };
+  T.take(torso, lit);
+  if (E.n) E.take(torso, emis);
+
+  // ---- 头（挂在躯干上，枢轴在脖子；驼背时头会跟着前探）----
+  const head = new THREE.Group();
+  head.position.set(0, .6, 0);
+  torso.add(head);
+  const H = parts(), HE = parts();
+  if (sol) {
+    const lens = hero ? GOLD : 0x8fd0ff;
+    H.b(.26, .26, .26, 0, .08, 0, SK)
+     .b(.22, .08, .22, 0, -.05, -.01, SK)       // 下颌
+     .b(.32, .15, .34, 0, .18, -.01, AC)        // 头盔
+     .b(.26, .13, .1, 0, .15, .16, AC)          // 后脑
+     .b(.3, .045, .08, 0, .11, -.18, AC)        // 帽檐
+     .b(.045, .09, .24, -.165, .15, -.02, AC)   // 侧轨
+     .b(.045, .09, .24, .165, .15, -.02, AC)
+     .b(.08, .06, .05, 0, .19, -.2, DK)         // 夜视仪座
+     .b(.28, .07, .02, 0, .05, -.15, DK);       // 护目镜带
+    HE.b(.07, .05, .02, -.06, .05, -.17, lens).b(.07, .05, .02, .06, .05, -.17, lens);
+    if (hero) HE.b(.05, .04, .02, 0, .19, -.22, GOLD);
+  } else {
+    H.b(.24, .24, .26, 0, .04, -.04, SK)
+     .b(.2, .11, .18, 0, -.09, -.1, SK)          // 前突下颚
+     .b(.26, .1, .24, 0, .16, -.02, SK);         // 眉骨
+    for (let i = -1; i <= 1; i++) H.b(.03, .06, .03, i * .06, -.12, -.16, BONE);
+    if (mother) {
+      H.b(.07, .22, .07, -.12, .2, -.02, SK, 0, 0, .35)
+       .b(.07, .22, .07, .12, .2, -.02, SK, 0, 0, -.35);
+    }
+    HE.b(.07, .05, .04, -.07, .08, -.18, GL).b(.07, .05, .04, .07, .08, -.18, GL);
+  }
+  H.take(head, lit);
+  if (HE.n) HE.take(head, emis);
+
+  // ---- 手臂（挂在躯干肩上，两段可弯肘）----
+  const mkArm = (side: number) => {
+    const arm = new THREE.Group();
+    arm.position.set(side * (sol ? .3 : .32), .52, 0);
+    torso.add(arm);
+    const U = parts(), F = parts(), FE = parts();
+    if (sol) {
+      U.b(.16, .12, .2, 0, -.02, 0, AC).b(.15, .4, .15, 0, -.22, 0, CL).b(.14, .1, .14, 0, -.42, 0, AC);
+      F.b(.13, .32, .13, 0, -.16, 0, CL).b(.13, .09, .13, 0, -.34, 0, AC).b(.12, .11, .14, 0, -.44, -.01, DK);
+    } else {
+      U.b(.15, .14, .15, 0, -.03, 0, SK).b(.14, .56, .14, 0, -.3, 0, SK).b(.13, .1, .13, 0, -.6, 0, SK);
+      F.b(.12, .5, .12, 0, -.27, 0, SK).b(.15, .1, .2, 0, -.56, -.05, SK);
+      for (let i = -1; i <= 1; i++) {
+        // 预先把爪子向后压（-1.25），抵消手臂前伸的旋转，静止时爪尖基本朝前
+        FE.b(.035, .04, .3, i * .055, -.6, -.2, GL, -1.25 + i * .06, 0, i * .12);
+      }
+    }
+    U.take(arm, lit);
+    const fore = new THREE.Group();
+    fore.position.set(0, -.44, 0);
+    arm.add(fore);
+    F.take(fore, lit);
+    if (FE.n) FE.take(fore, emis);
+    // 手部挂点：武器只挂这里，不与前臂几何同枢轴，避免枪身被上臂挡住
+    const hand = new THREE.Group();
+    hand.position.set(0, sol ? -.44 : -.6, side > 0 || !sol ? -.02 : -.14);
+    fore.add(hand);
+    return { arm, fore, hand };
+  };
+  const LA = mkArm(-1), RA = mkArm(1);
+
+  // ---- 手持武器 ----
+  const W = parts(), WE = parts();
+  if (hero) {
+    W.b(.05, .09, .16, 0, -.02, .04, WOOD).b(.13, .03, .05, 0, -.04, -.04, GOLD).b(.045, .06, .6, 0, -.03, -.34, GOLD);
+  } else if (sol) {
+    W.b(.07, .12, .22, 0, .01, .2, WOOD)                 // 枪托
+     .b(.08, .11, .44, 0, 0, -.08, MT)                   // 机匣
+     .b(.07, .08, .22, 0, .01, -.3, 0x22262a)            // 护木
+     .b(.045, .05, .34, 0, .015, -.5, DK)                // 枪管
+     .b(.05, .05, .07, 0, .015, -.68, 0x111417)          // 消焰器
+     .b(.075, .2, .11, 0, -.15, -.06, DK, .12)           // 弹匣
+     .b(.05, .13, .06, 0, -.11, .06, 0x22262a, .35)      // 握把
+     .b(.05, .12, .05, 0, -.1, -.34, 0x22262a)           // 前握把
+     .b(.05, .06, .16, 0, .1, -.14, DK)                  // 瞄具
+     .b(.03, .045, .4, 0, .07, -.28, MT);                // 导轨
+    WE.b(.04, .04, .02, 0, .1, -.22, 0x9fe8ff);
+  }
+  if (W.n) {
+    const wm = W.take(RA.hand, lit);
+    wm.position.set(0, .02, -.09);   // 让握把正好落入手腕挂点
+    if (WE.n) { const em = WE.take(RA.hand, emis); em.position.copy(wm.position); }
+    if (hero) {
+      const L = parts();
+      L.b(.05, .09, .16, 0, -.02, .04, WOOD).b(.13, .03, .05, 0, -.04, -.04, GOLD).b(.045, .06, .6, 0, -.03, -.34, GOLD);
+      L.take(LA.hand, lit);
+    }
+  }
+
+  // ---- 腿（髋 .84 → 膝 .42 → 脚底 ≈ 0）----
+  const mkLeg = (side: number) => {
+    const leg = new THREE.Group();
+    leg.position.set(side * (sol ? .13 : .15), .84, 0);
+    body.add(leg);
+    const U = parts(), S = parts();
+    if (sol) {
+      U.b(.19, .4, .19, 0, -.2, 0, CL).b(.18, .1, .18, 0, -.42, 0, AC);
+      S.b(.17, .12, .1, 0, .02, -.09, AC).b(.16, .36, .16, 0, -.18, 0, CL).b(.19, .14, .3, 0, -.34, -.05, DK).b(.2, .05, .32, 0, -.4, -.05, AC);
+    } else {
+      U.b(.17, .42, .17, 0, -.21, 0, SK);
+      S.b(.14, .42, .14, 0, -.22, .02, SK).b(.15, .1, .34, 0, -.4, -.1, SK);
+      for (let i = -1; i <= 1; i++) S.b(.03, .04, .1, i * .045, -.44, -.26, BONE);
+    }
+    U.take(leg, lit);
+    const shin = new THREE.Group();
+    shin.position.set(0, -.42, 0);
+    leg.add(shin);
+    S.take(shin, lit);
+    return { leg, shin };
+  };
+  const LL = mkLeg(-1), LR = mkLeg(1);
+
+  return {
+    head, torso,
+    armL: LA.arm, armR: RA.arm, legL: LL.leg, legR: LR.leg,
+    foreL: LA.fore, foreR: RA.fore, handL: LA.hand, handR: RA.hand,
+    shinL: LL.shin, shinR: LR.shin,
+    acc: RA.hand, glow: null as THREE.PointLight | null
+  };
 }
 

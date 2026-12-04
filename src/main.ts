@@ -5,7 +5,8 @@ import { World } from './world/collide';
 import { buildPyramid, type GameMap } from './world/pyramid';
 import { buildShip } from './world/ship';
 import { Hud } from './game/hud';
-import { Game, type GameCfg, type Mode } from './game/game';
+import { FX } from './game/actor';
+import { Game, type GameCfg, type GhostPick, type Mode } from './game/game';
 import { Audio } from './core/audio';
 import { Input } from './core/input';
 import { fsSupported, isFullscreen, setFullscreen, toggleFullscreen, onFsChange } from './core/fullscreen';
@@ -18,6 +19,8 @@ export interface Opts {
   diff: 'easy' | 'normal' | 'hard';
   round: number;
   limit: number;
+  /** 生化：偏好的幽灵形态（被抓时倒计时内可临时改） */
+  ghostPick: GhostPick;
   quality: 'low' | 'mid' | 'high';
   sens: number;
   tsens: number;
@@ -37,6 +40,7 @@ const coarse = matchMedia('(pointer: coarse)').matches
 function defaultOpts(): Opts {
   return {
     mode: 'bio', team: 'human', size: 8, diff: 'normal', round: 180, limit: 30,
+    ghostPick: 'auto',
     quality: coarse ? 'low' : 'mid',
     sens: 1, tsens: 1.15, fov: 78, view: 0, vol: .8
   };
@@ -215,6 +219,8 @@ class App {
     (this.engine.camera as any)._baseFov = this.opts.fov;
     this.world = new World();
     this.hud = new Hud();
+    // 被抓时的形态卡片 → 游戏逻辑
+    this.hud.onPick = fx => this.game.chooseGhostForm(fx);
     const step = (ms: number) => new Promise(r => setTimeout(r, ms));
     this.loading(.12, MODE_META[this.opts.mode].load);
     await step(24);
@@ -240,7 +246,8 @@ class App {
     if (this.input.isTouch) void this.tryLandscape();
     const cfg: GameCfg = {
       mode: this.opts.mode, team: this.opts.team, size: this.opts.size,
-      diff: this.opts.diff, round: this.opts.round, limit: this.opts.limit
+      diff: this.opts.diff, round: this.opts.round, limit: this.opts.limit,
+      ghostPick: this.opts.ghostPick
     };
     this.game.start(cfg);
     this.game.viewMode = this.opts.view;
@@ -352,14 +359,22 @@ class App {
         ['个人得分', String(Math.round(me.score))],
         ['对局时长', fmtTime(this.game.cfg.round - Math.max(0, this.game.timeLeft))]
       ]
-      : [
-        ['阵营', me.faction === 'ghost' ? '幽灵' : '人类'],
-        ['击杀 / 感染', String(me.kills)],
-        ['造成伤害', String(Math.round(me.damage))],
-        ['个人得分', String(Math.round(me.score))],
-        ['幸存时间', fmtTime(this.game.cfg.round - Math.max(0, this.game.timeLeft))],
-        ['剩余人类', String(this.game.actors.filter(a => a.faction === 'human' && a.alive).length)]
-      ];
+      : (() => {
+        const ghosts = this.game.actors.filter(a => a.faction === 'ghost');
+        const cnt = (f: string) => ghosts.filter(a => a.fx === f).length;
+        const mvp = this.game.actors.slice().sort((a, b) => b.score - a.score)[0];
+        return [
+          ['阵营', FX[me.fx].label],
+          ['击杀 / 感染', `${me.kills} / ${me.infections}`],
+          ['最高连杀', String(me.bestStreak)],
+          ['造成伤害', String(Math.round(me.damage))],
+          ['个人得分', String(Math.round(me.score))],
+          ['对局时长', fmtTime(this.game.cfg.round - Math.max(0, this.game.timeLeft))],
+          ['剩余人类', String(this.game.actors.filter(a => a.faction === 'human' && a.alive).length)],
+          ['幽灵构成', `绿 ${cnt('ghost')} · 红 ${cnt('red')} · 母体 ${cnt('mother')}`],
+          ['本局 MVP', `${mvp.name} · ${Math.round(mvp.score)}`]
+        ] as [string, string][];
+      })();
     document.getElementById('endStats')!.innerHTML = rows.map(r => `<div><span>${r[0]}</span><b>${r[1]}</b></div>`).join('');
     document.exitPointerLock?.();
   }

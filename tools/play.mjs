@@ -1067,6 +1067,260 @@ const T_INJECT = () => {
   ok('T 潜伏者开局（本地变红衣士兵）', k5.localFx === 'merc' && k5.localFaction === 'ghost', JSON.stringify({ fx: k5.localFx }));
   ok('T 时间到按比分判胜负', k5.phase === 'over' && k5.winner === 'ghost' && /时间到/.test(k5.reason), k5.reason);
 
+  // ========================================================= U. 生化升级：建模 / 多幽灵 / 演出
+  const c5 = await browser.newContext({ viewport: { width: 1180, height: 720 } });
+  const bt = await c5.newPage();
+  bt.on('pageerror', e => errs.push('bio2 pageerror: ' + e.message));
+  await bt.addInitScript(() => {
+    try {
+      localStorage.setItem('cf_bio_opts', JSON.stringify({
+        mode: 'bio', team: 'human', size: 8, diff: 'normal', round: 180, limit: 30,
+        ghostPick: 'mother', quality: 'low', sens: 1, tsens: 1.15, fov: 78, view: 0, vol: 0
+      }));
+    } catch (e) { /* 忽略 */ }
+  });
+  await bt.goto(BASE, { waitUntil: 'load' });
+  await bt.waitForFunction(() => window.__g && window.__g.screen === 'menu', null, { timeout: 60000 });
+
+  const lobby = await bt.evaluate(() => {
+    const seg = document.querySelector('.seg[data-k="ghostPick"]');
+    const row = seg ? seg.closest('.opt') : null;
+    return {
+      exists: !!seg, n: seg ? seg.querySelectorAll('button').length : 0,
+      on: seg ? (seg.querySelector('button.on') || {}).dataset?.v : null,
+      vis: row ? !row.classList.contains('hidden') : false
+    };
+  });
+  ok('U 大厅新增幽灵形态选项（4 档且读档）', lobby.exists && lobby.n === 4 && lobby.on === 'mother' && lobby.vis, JSON.stringify(lobby));
+
+  await bt.evaluate(() => document.getElementById('btnStart').click());
+  await bt.waitForFunction(() => window.__g.game.playing, null, { timeout: 30000 });
+
+  // ---- 建模：包围盒 / 手持武器 / 蹲姿 ----
+  const boxes = await bt.evaluate(() => {
+    const m = window.__g.game, a = m.local;
+    const meas = () => {
+      a.root.updateMatrixWorld(true);
+      let minY = 1e9, maxY = -1e9;
+      a.root.traverse(o => {
+        if (!o.isMesh || !o.geometry) return;
+        const p = o.geometry.attributes.position, e = o.matrixWorld.elements;
+        for (let i = 0; i < p.count; i++) {
+          const wy = e[1] * p.getX(i) + e[5] * p.getY(i) + e[9] * p.getZ(i) + e[13];
+          if (wy < minY) minY = wy;
+          if (wy > maxY) maxY = wy;
+        }
+      });
+      return { h: +(maxY - minY).toFixed(3), foot: +(a.pos.y - minY).toFixed(3), top: +(maxY - a.pos.y).toFixed(2) };
+    };
+    a.crouch = false; a.landT = 0; a.hitT = 0; a.pose(1 / 60);
+    const stand = meas();
+    let hand = 0;
+    a.parts.handR.traverse(o => { if (o.isMesh) hand++; });
+    a.crouch = true; a.pose(1 / 60);
+    const crouch = meas();
+    a.crouch = false;
+    return { stand, crouch, hand };
+  });
+  ok('U 佣兵建模身高≈1.7m 且脚底贴地', boxes.stand.h > 1.58 && boxes.stand.h < 1.78 && Math.abs(boxes.stand.foot) < .06, JSON.stringify(boxes.stand));
+  ok('U 头顶距脚底 1.6m 附近（CF 基准）', boxes.stand.top > 1.55 && boxes.stand.top < 1.78, 'top=' + boxes.stand.top);
+  ok('U 右手挂点持有武器网格', boxes.hand >= 1, 'handMeshes=' + boxes.hand);
+  ok('U 蹲姿压低上身但脚不穿地', boxes.crouch.h < boxes.stand.h - .1 && boxes.crouch.foot < .08, JSON.stringify(boxes.crouch));
+
+  const facing = await bt.evaluate(() => {
+    const m = window.__g.game, a = m.local, V = a.pos.constructor;
+    a.yaw = 0; a.pitch = 0; a.vel.set(0, 0, 0);
+    m.update(1 / 60);
+    a.root.updateMatrixWorld(true);
+    const f = a.forward(new V());
+    const w = new V();
+    let along = -9, perp = 0;
+    a.parts.handR.traverse(o => {
+      if (!o.isMesh) return;
+      o.getWorldPosition(w);
+      const d = w.clone().sub(a.pos);
+      const al = d.x * f.x + d.z * f.z;
+      if (al > along) { along = al; perp = d.x * f.z - d.z * f.x; }
+    });
+    return { along: +along.toFixed(2), perp: +perp.toFixed(2), fx: +f.x.toFixed(2), fz: +f.z.toFixed(2) };
+  });
+  ok('U 枪口指向前方且挂在右侧（模型不再镜像）', facing.along > .5 && facing.perp < 0, JSON.stringify(facing));
+
+  // ---- 名额 ----
+  const quota = await bt.evaluate(() => {
+    const m = window.__g.game;
+    return { q: m.ghostQuota, size: m.cfg.size, pick: m.cfg.ghostPick, left: m.ghostLeft('mother') };
+  });
+  ok('U 名额按人数分配（8 人：母体1 红2 绿不限）', quota.q.mother === 1 && quota.q.red === 2 && quota.q.ghost >= 90 && quota.pick === 'mother' && quota.left === 1, JSON.stringify(quota));
+
+  // ---- 被抓：形态窗口 ----
+  const win = await bt.evaluate(() => {
+    const m = window.__g.game;
+    m.phase = 'infect';
+    const bot = m.actors[1];
+    // 场上必须先有幽灵，否则 checkHero 会判定「幽灵已清空」直接终局
+    if (bot.faction === 'human') m.convert(bot, null, 'ghost');
+    bot.pos.set(m.local.pos.x + 1.2, m.local.pos.y, m.local.pos.z);
+    m.infectPlayer(m.local, bot);
+    m.update(1 / 60);
+    const box = document.getElementById('ghostPick');
+    return {
+      inf: +m.local.infection.toFixed(2),
+      pc: m.pendingConvert ? { left: +m.pendingConvert.left.toFixed(2), fx: m.pendingConvert.fx } : null,
+      on: box ? box.classList.contains('on') : false,
+      labels: box ? [...box.querySelectorAll('.gpCard em')].map(e => e.textContent) : [],
+      off: box ? [...box.querySelectorAll('.gpCard.off')].map(b => b.dataset.fx) : []
+    };
+  });
+  ok('U 被抓给 1.6s 形态窗口（不再瞬间变身）', win.inf <= 1.65 && win.inf > 1.4 && !!win.pc, JSON.stringify(win));
+  ok('U 形态卡片显示并按名额标注剩余', win.on && win.labels.length === 3 && /剩 2/.test(win.labels[1]) && /剩 1/.test(win.labels[2]) && win.off.length === 0, JSON.stringify(win.labels));
+
+  const conv = await bt.evaluate(() => {
+    const m = window.__g.game;
+    const locked = m.chooseGhostForm('mother');
+    for (let i = 0; i < 100; i++) m.update(1 / 60);
+    return { locked, fx: m.local.fx, faction: m.local.faction, pc: m.pendingConvert, used: m.ghostUsed('mother'), left: m.ghostLeft('mother') };
+  });
+  ok('U 锁定母体后按选择变身并清空窗口', conv.locked === true && conv.fx === 'mother' && conv.faction === 'ghost' && conv.pc === null, JSON.stringify(conv));
+  ok('U 母体名额随即耗尽', conv.used === 1 && conv.left === 0, 'used=' + conv.used);
+
+  const rej = await bt.evaluate(() => {
+    const m = window.__g.game;
+    // 先让 AI 占掉唯一的母体名额，再看本地能否锁定母体
+    const b2 = m.actors[2];
+    b2.alive = true;
+    b2.setFx('human');
+    m.convert(b2, null, 'mother');
+    m.local.setFx('human');
+    m.local.infection = 0;
+    m.infectPlayer(m.local, m.actors[3]);
+    m.update(1 / 60);                       // 让卡片按最新名额重绘
+    const r = m.chooseGhostForm('mother');
+    const pc = m.pendingConvert ? m.pendingConvert.fx : null;
+    const off = [...(document.querySelectorAll('#ghostPick .gpCard.off') || [])].map(b => b.dataset.fx);
+    m.pendingConvert = null;
+    m.local.infection = 0;
+    m.hud.infectFx(false);
+    return { r, pc, off, left: m.ghostLeft('mother') };
+  });
+  ok('U 名额用完时拒绝锁定并置灰卡片', rej.r === false && rej.pc === 'auto' && rej.left === 0 && rej.off.includes('mother'), JSON.stringify(rej));
+
+  const kb = await bt.evaluate(() => {
+    const m = window.__g.game;
+    m.local.setFx('human');
+    m.local.infection = 0;
+    m.infectPlayer(m.local, m.actors[3]);
+    m.input.pressed.add('Digit2');
+    m.update(1 / 60);
+    const fx = m.pendingConvert ? m.pendingConvert.fx : null;
+    m.pendingConvert = null;
+    m.local.infection = 0;
+    m.hud.infectFx(false);
+    return { fx };
+  });
+  ok('U 键盘 2 直接锁定红幽灵', kb.fx === 'red', JSON.stringify(kb));
+
+  // ---- 特效节奏 ----
+  const pace = await bt.evaluate(() => {
+    const m = window.__g.game, V = m.local.pos.constructor;
+    const p = new V(m.local.pos.x, m.local.pos.y + 1, m.local.pos.z);
+    for (const x of m.tracers) m.engine.scene.remove(x.line);
+    for (const x of m.parts) m.engine.scene.remove(x.mesh);
+    m.tracers.length = 0; m.parts.length = 0;
+    m.tracer(p, new V(p.x + 10, p.y, p.z), .8);
+    m.puff(p, 0xffffff, 1);
+    m.burstFx(p, 0xffffff, 1);
+    m.swing(m.local);
+    return { tr: +m.tracers[0].ttl.toFixed(3), kinds: m.parts.map(x => x.kind + ':' + x.max) };
+  });
+  ok('U 特效时长整体放缓（曳光/血雾/爆散/挥击）', pace.tr === .085 && pace.kinds.includes('puff:0.24') && pace.kinds.includes('burst:0.62') && pace.kinds.includes('swing:0.24'), JSON.stringify(pace));
+
+  // ---- 猎手觉醒演出 ----
+  const wake = await bt.evaluate(() => {
+    const m = window.__g.game, h = m.local;
+    m.pendingConvert = null;
+    h.infection = 0;
+    h.setFx('human');
+    h.hp = 20; h.armor = 0;
+    m.hero = null;
+    m.phase = 'infect';
+    m.timeLeft = 120;
+    m.makeHero(h);
+    const a = {
+      iframe: +h.iframe.toFixed(2), hp: h.hp, maxHp: h.maxHp, armor: h.armor, fx: h.fx,
+      slow: +m.slowLeft.toFixed(2), cine: +m.cineT.toFixed(2),
+      banner: (document.getElementById('banner') || {}).textContent || ''
+    };
+    const t0 = m.now;
+    for (let i = 0; i < 60; i++) m.update(1 / 60);
+    a.adv = +(m.now - t0).toFixed(3);
+    a.slowAfter = +m.slowLeft.toFixed(2);
+    a.cineAfter = +m.cineT.toFixed(2);
+    a.hpAfter = Math.round(h.hp);
+    return a;
+  });
+  ok('U 觉醒给无敌+满血满甲+慢镜+特写', wake.iframe > 1.5 && wake.hp === wake.maxHp && wake.armor === 100 && wake.fx === 'hero' && wake.slow > .6 && wake.cine > 1.5, JSON.stringify(wake));
+  ok('U 慢镜生效：60 真实帧只推进约半秒虚拟时间', wake.adv > .42 && wake.adv < .62 && wake.slowAfter <= 0, 'adv=' + wake.adv);
+  ok('U 觉醒横幅已渲染', /幽灵猎手觉醒/.test(wake.banner), wake.banner);
+  ok('U 演出期间无敌不被吃掉（觉醒保护有效）', wake.hpAfter === wake.maxHp, 'hp=' + wake.hpAfter + '/' + wake.maxHp);
+
+  const guard = await bt.evaluate(() => {
+    const m = window.__g.game, h = m.local;
+    h.hp = h.maxHp;
+    h.iframe = 2;
+    m.damage(h, 100, m.actors[1], null);
+    const blocked = h.hp === h.maxHp;
+    h.iframe = 0;
+    m.damage(h, 100, m.actors[1], null);
+    return { blocked, took: h.hp < h.maxHp };
+  });
+  ok('U 无敌帧免伤、结束后掉血', guard.blocked && guard.took, JSON.stringify(guard));
+
+  // ---- 终局演出 ----
+  const end = await bt.evaluate(() => {
+    const m = window.__g.game;
+    m.pendingConvert = null;
+    m.slowLeft = 0; m.slowK = 1; m.cineT = 0;
+    m.finish('human', '撑过倒计时，人类幸存');
+    const st = document.getElementById('banner');
+    return {
+      phase: m.phase, playing: m.playing, slow: +m.slowLeft.toFixed(2), cine: +m.cineT.toFixed(2),
+      cls: st ? st.className : '', text: st ? st.textContent : ''
+    };
+  });
+  ok('U 终局先放印章特写（慢镜 1s + 镜头 1.2s）', end.phase === 'over' && end.playing === false && end.slow > .9 && end.cine > 1.1 && /stamp/.test(end.cls) && /胜 利/.test(end.text), JSON.stringify(end));
+  await bt.waitForFunction(() => window.__g.screen === 'end', null, { timeout: 8000 });
+  const stats = await bt.evaluate(() => {
+    const rows = [...document.querySelectorAll('#endStats div')].map(r => r.textContent);
+    return {
+      n: rows.length, title: document.getElementById('endTitle').textContent,
+      mvp: rows.find(t => /MVP/.test(t)) || '', ghostRow: rows.find(t => /幽灵构成/.test(t)) || '',
+      streak: rows.find(t => /连杀/.test(t)) || ''
+    };
+  });
+  ok('U 结算页扩到 9 项含 MVP / 幽灵构成 / 连杀', stats.n >= 9 && /MVP/.test(stats.mvp) && /绿 \d+ · 红 \d+ · 母体 \d+/.test(stats.ghostRow) && /连杀/.test(stats.streak), JSON.stringify(stats));
+  ok('U 人类胜利标题不变（回归）', /人类胜利/.test(stats.title), stats.title);
+
+  // ---- 感染前 3-2-1 警告 ----
+  const c6 = await browser.newContext({ viewport: { width: 1180, height: 720 } });
+  const pu = await c6.newPage();
+  pu.on('pageerror', e => errs.push('prep pageerror: ' + e.message));
+  await pu.goto(BASE, { waitUntil: 'load' });
+  await pu.waitForFunction(() => window.__g && window.__g.screen === 'menu', null, { timeout: 60000 });
+  await pu.evaluate(() => document.getElementById('btnStart').click());
+  await pu.waitForFunction(() => window.__g.game.playing, null, { timeout: 30000 });
+  const warn = await pu.evaluate(() => {
+    const m = window.__g.game;
+    m.prepLeft = 3.4;
+    const toasts = [];
+    const raw = m.hud.toast.bind(m.hud);
+    m.hud.toast = (t, big) => { toasts.push(t); return raw(t, big); };
+    for (let i = 0; i < 210; i++) m.update(1 / 60);
+    return { n: toasts.filter(t => /倒计时/.test(t)).length, warned: m.prepWarned, phase: m.phase };
+  });
+  ok('U 感染前 3-2-1 倒数警告', warn.n >= 3 && warn.warned >= 1 && warn.phase === 'infect', JSON.stringify(warn));
+  ok('U 本组无脚本错误', errs.filter(e => /^(bio2|prep)/.test(e)).length === 0, errs.filter(e => /^(bio2|prep)/.test(e)).slice(0, 3).join(' | '));
+
   // 深链 ?mode=bio 覆盖存储
   const c4 = await browser.newContext({ viewport: { width: 1180, height: 720 } });
   const u = await c4.newPage();

@@ -10,6 +10,8 @@ export interface HudView {
   hero: number; heroOn: boolean; heroLabel: string;
   skill: number; skillOn: boolean; skillKey: string; skillReady: boolean;
   scoped: boolean; ghostView: boolean;
+  /** 生化：被抓后的形态选择窗口（null = 没有） */
+  pick?: { left: number; total: number; fx: string; quota: { ghost: number; red: number; mother: number } } | null;
 }
 export interface Row { name: string; kills: number; deaths: number; score: number; ghost: boolean; me: boolean; hp: number; side: string; dmg: number; }
 
@@ -65,6 +67,7 @@ export class Hud {
 
   update(v: HudView) {
     const t = this.t;
+    this.renderPick(v.pick);
     this.set('hp', t.hp, Math.max(0, Math.ceil(v.hp)), (x: number) => t.hp.textContent = String(x));
     this.set('ap', t.ap, v.armor, (x: number) => t.ap.textContent = String(x));
     this.set('mag', t.mag, v.mag, (x: number) => t.mag.textContent = String(x));
@@ -203,5 +206,57 @@ export class Hud {
   hideBoard() {
     this.t.board.classList.add('hidden');
     this.cache.boardSig = '';
+  }
+
+  /** 居中大横幅（觉醒 / 终局印章） */
+  banner(text: string, color: string, kind: 'banner' | 'stamp' = 'banner') {
+    let n = document.getElementById('banner');
+    if (!n) {
+      n = document.createElement('div');
+      n.id = 'banner';
+      document.getElementById('hud')!.appendChild(n);
+    }
+    n.textContent = text;
+    n.style.color = color;
+    n.className = kind;
+    void n.offsetWidth;                       // 重启动画
+    n.classList.add('show');
+    const el2 = n;
+    setTimeout(() => el2.classList.remove('show'), kind === 'stamp' ? 5000 : 2600);
+  }
+
+  /** 被抓时的幽灵形态选择卡片 */
+  onPick: ((fx: 'ghost' | 'red' | 'mother') => void) | null = null;
+  private pickKey = '';
+
+  private renderPick(pk?: HudView['pick']) {
+    const k = pk ? `${pk.fx}|${Math.ceil(pk.left * 8)}|${pk.quota.ghost}|${pk.quota.red}|${pk.quota.mother}` : '';
+    if (k === this.pickKey) return;
+    this.pickKey = k;
+    let box = document.getElementById('ghostPick');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'ghostPick';
+      box.innerHTML =
+        '<div class="gpTitle">选择幽灵形态<span class="gpLeft"></span></div><div class="gpCards">' +
+        '<button class="gpCard" data-fx="ghost"><i>1</i><b>绿幽灵</b><s>均衡 · 速度快</s><em></em></button>' +
+        '<button class="gpCard" data-fx="red"><i>2</i><b>红幽灵</b><s>高伤 · 可飞扑</s><em></em></button>' +
+        '<button class="gpCard" data-fx="mother"><i>3</i><b>幽灵母体</b><s>最高血量 · 强化爪</s><em></em></button>' +
+        '</div>';
+      document.getElementById('hud')!.appendChild(box);
+      box.querySelectorAll<HTMLElement>('.gpCard').forEach(b => {
+        b.addEventListener('click', () => this.onPick?.(b.dataset.fx as 'ghost' | 'red' | 'mother'));
+      });
+    }
+    if (!pk) { box.classList.remove('on'); return; }
+    box.classList.add('on');
+    box.querySelector('.gpLeft')!.textContent = ' ' + pk.left.toFixed(1) + 's';
+    const q: Record<string, number> = { ghost: pk.quota.ghost, red: pk.quota.red, mother: pk.quota.mother };
+    box.querySelectorAll<HTMLElement>('.gpCard').forEach(b => {
+      const f = b.dataset.fx!;
+      b.querySelector('em')!.textContent = f === 'ghost' ? '不限' : '剩 ' + q[f];
+      b.classList.toggle('off', q[f] <= 0);
+      b.classList.toggle('sel', pk.fx === f);
+    });
   }
 }

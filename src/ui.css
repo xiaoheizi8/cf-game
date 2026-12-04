@@ -716,9 +716,68 @@ body.touch .pcOnly { display: none !important; }
   .menuBox .note, .menuBox .keys { font-size: 11px; }
 }
 
+/* ---- 生化：被抓时的幽灵形态选择卡片 ---- */
+#ghostPick {
+  position: absolute; left: 50%; top: 26%; transform: translateX(-50%) translateY(-8px);
+  min-width: 430px; padding: 10px 12px 12px;
+  background: linear-gradient(180deg, rgba(14,20,14,.86), rgba(8,12,8,.92));
+  border: 1px solid rgba(126,227,106,.5); border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.55), inset 0 0 26px rgba(126,227,106,.16);
+  opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s;
+}
+#ghostPick.on { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
+.gpTitle { font-size: 13px; letter-spacing: 3px; color: #b9f2a6; margin-bottom: 8px; text-align: center; }
+.gpTitle .gpLeft { color: #fff; font-weight: 700; margin-left: 6px; font-variant-numeric: tabular-nums; }
+.gpCards { display: flex; gap: 8px; }
+.gpCard {
+  position: relative; flex: 1; min-width: 130px; padding: 8px 10px 9px; cursor: pointer; text-align: left;
+  background: rgba(24,34,24,.9); border: 1px solid rgba(126,227,106,.28); border-radius: 8px;
+  color: #dfe8dc; font: inherit; transition: border-color .12s, background .12s, transform .12s;
+}
+.gpCard:hover { background: rgba(34,50,34,.95); transform: translateY(-1px); }
+.gpCard b { display: block; font-size: 15px; letter-spacing: 1px; }
+.gpCard s { display: block; text-decoration: none; font-size: 11px; opacity: .72; margin-top: 2px; }
+.gpCard em { display: block; font-style: normal; font-size: 11px; color: #7ee36a; margin-top: 5px; }
+.gpCard i { position: absolute; right: 8px; top: 7px; font-style: normal; font-size: 11px; padding: 1px 5px; border: 1px solid rgba(255,255,255,.3); border-radius: 4px; opacity: .7; }
+.gpCard.sel { border-color: #7ee36a; background: rgba(46,74,44,.95); box-shadow: inset 0 0 16px rgba(126,227,106,.28); }
+.gpCard.off { opacity: .38; cursor: not-allowed; }
+.gpCard[data-fx="red"] { border-color: rgba(255,90,74,.4); }
+.gpCard[data-fx="red"].sel { border-color: #ff5a4a; background: rgba(74,34,30,.95); box-shadow: inset 0 0 16px rgba(255,90,74,.28); }
+.gpCard[data-fx="red"] em { color: #ff8f7a; }
+.gpCard[data-fx="mother"] { border-color: rgba(194,90,255,.4); }
+.gpCard[data-fx="mother"].sel { border-color: #c25aff; background: rgba(56,30,74,.95); box-shadow: inset 0 0 16px rgba(194,90,255,.28); }
+.gpCard[data-fx="mother"] em { color: #d79aff; }
+
+/* ---- 横幅 / 终局印章 ---- */
+#banner {
+  position: absolute; left: 50%; top: 34%; transform: translate(-50%, 0) scale(1.35);
+  font-size: 40px; font-weight: 800; letter-spacing: 10px; white-space: nowrap;
+  text-shadow: 0 0 18px rgba(0,0,0,.75), 0 0 40px currentColor;
+  opacity: 0; pointer-events: none;
+}
+#banner.show { animation: bannerIn 2.4s cubic-bezier(.16, 1, .3, 1) forwards; }
+#banner.stamp { top: 30%; font-size: 74px; letter-spacing: 22px; }
+#banner.stamp.show { animation: stampIn 4.6s cubic-bezier(.16, 1, .3, 1) forwards; }
+@keyframes bannerIn {
+  0% { opacity: 0; transform: translate(-50%, 14px) scale(1.3); }
+  14% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  76% { opacity: 1; } 100% { opacity: 0; }
+}
+@keyframes stampIn {
+  0% { opacity: 0; transform: translate(-50%, 0) scale(2.4); }
+  10% { opacity: 1; transform: translate(-50%, 0) scale(.94); }
+  16% { transform: translate(-50%, 0) scale(1); }
+  84% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, 0) scale(1.02); }
+}
+
 @media (max-width: 760px) {
   .menuBox { grid-template-columns: 1fr; }
   .panel { grid-template-columns: 1fr; }
   .brand h1 { font-size: 30px; }
   #radarWrap { width: 96px; height: 96px; }
+  #ghostPick { min-width: 0; width: 92vw; top: 20%; }
+  .gpCards { flex-direction: column; }
+  .gpCard { min-width: 0; }
+  #banner { font-size: 24px; letter-spacing: 5px; }
+  #banner.stamp { font-size: 44px; letter-spacing: 10px; }
 }
