@@ -44,6 +44,9 @@ const coarse = matchMedia('(pointer: coarse)').matches
 function defaultOpts(): Opts {
   return {
     mode: 'bio', team: 'human', size: 8, diff: 'normal', round: 180, limit: 30,
+    // 回合歼灭的参数必须有默认值，否则 seg.sync() 拿到 undefined，
+    // 菜单里那一行永远没有高亮按钮，看起来像坏了
+    needRounds: 5, roundTime: 150, breakTime: 6,
     ghostPick: 'auto',
     quality: coarse ? 'low' : 'mid',
     sens: 1, tsens: 1.15, fov: 78, view: 0, vol: .8
@@ -66,7 +69,7 @@ const MODE_META: Record<Mode, { title: string; sub: string; story: string; load:
   },
   rounds: {
     title: '运输船', sub: 'TRANSPORT · ROUND ELIMINATION', map: '回合歼灭',
-    story: '同一条船，换一套规矩：<b>每回合只有一条命</b>，打不死就只能看队友翻盘。歼灭对面全队拿下回合，<b>先赢 5 回合</b>者获胜，中途交换半场。集装箱巷的每一次探头都是真代价。',
+    story: '同一条船，换一套规矩：<b>每回合只有一条命</b>，打不死就只能看队友翻盘。歼灭对面全队拿下回合，<b>先赢 {need} 回合</b>者获胜，中途交换半场。集装箱巷的每一次探头都是真代价。',
     load: '靠泊运输船…',
     sides: ['保卫者', '潜伏者'], sideHint: ['蓝队 · 船艏', '红队 · 船艉'], win: ['保卫者胜利', '潜伏者胜利'],
   }
@@ -110,7 +113,10 @@ class App {
     const set = (id: string, txt: string) => { const e = document.getElementById(id); if (e) e.innerHTML = txt; };
     set('brandTitle', m.title);
     set('brandSub', m.sub);
-    set('brandStory', m.story);
+    // 文案里的回合数必须跟着设置走：玩家选了「抢 3 胜」却被告知「先赢 5 回合」，
+    // 就会按 5 的节奏规划经济，这是会误导开局打法的错
+    set('brandStory', m.story.replace('{need}', String(this.opts.needRounds ?? 5)));
+    set('rdCardSub', `运输船 · 单命 · 抢 ${this.opts.needRounds ?? 5} 胜`);
     set('brandLogo', 'CROSSFIRE · ' + m.map);
     set('mapName', m.title);
     set('loadTitle', this.opts.mode === 'bio' ? '载入墓穴' : '载入码头');
@@ -124,11 +130,15 @@ class App {
     });
     document.querySelectorAll('.modeTdm').forEach(e => e.classList.toggle('hidden', this.opts.mode !== 'tdm'));
     document.querySelectorAll('.modeBio').forEach(e => e.classList.toggle('hidden', this.opts.mode !== 'bio'));
+    document.querySelectorAll('.modeRounds').forEach(e => e.classList.toggle('hidden', this.opts.mode !== 'rounds'));
+    // 回合歼灭按「抢几回合」结束，对局长度那行在这儿没用，
+    // 还跟「单回合时长」撞名 —— 并排出现只会让人读不懂菜单
+    document.querySelectorAll('.roundLen').forEach(e => e.classList.toggle('hidden', this.opts.mode === 'rounds'));
     document.querySelectorAll<HTMLElement>('#modeSel .mcard').forEach(c => c.classList.toggle('on', c.dataset.m === this.opts.mode));
     document.getElementById('btnStart')!.textContent = this.opts.mode === 'bio' ? '开 始 生 化' : this.opts.mode === 'rounds' ? '开 始 歼 灭' : '开 始 对 抗';
     if (this.screen !== 'loading') document.title = `穿越火线 · ${m.map} — ${m.title}`;
     if (notice) this.hud?.hint(this.opts.mode === 'bio' ? '生化模式 · 撑过倒计时或成为幽灵'
-      : this.opts.mode === 'rounds' ? '回合歼灭 · 单命回合，先赢 5 回合' : '团队竞技 · 先打满击杀数', 2600);
+      : this.opts.mode === 'rounds' ? `回合歼灭 · 单命回合，先赢 ${this.opts.needRounds ?? 5} 回合` : '团队竞技 · 先打满击杀数', 2600);
   }
 
   // ------------------------------------------------------------ 菜单 / 选项
@@ -198,6 +208,10 @@ class App {
       if (!this.playing) this.engine.setFov(this.opts.fov);
     }
     if (k === 'vol') this.audio.setVol(this.opts.vol);
+    if (k === 'needRounds' || k === 'roundTime') {
+      // 菜单文案（介绍、卡片副标题）都在 applyMode 里拼，不重跑一次就会停在旧数字上
+      this.applyMode(false);
+    }
     if (k === 'view' && this.game) {
       const want = this.opts.view;
       if (this.game.viewMode !== want) this.game.toggleView();

@@ -1756,6 +1756,29 @@ const T_INJECT = () => {
   pr.on('pageerror', e => errs.push('rounds pageerror: ' + e.message));
   await pr.goto(BASE, { waitUntil: 'load' });
   await pr.waitForFunction(() => window.__g && window.__g.screen === 'menu', null, { timeout: 60000 });
+  // 菜单文案必须跟着回合数走：选了 3 胜却写着「先赢 5 回合」，
+  // 玩家就会按 5 的节奏规划，这是会误导开局打法的错
+  const rsCopy = await pr.evaluate(async () => {
+    const txt = () => document.getElementById('brandStory').textContent
+      + ' | ' + document.getElementById('rdCardSub').textContent;
+    const initial = txt();
+    document.querySelector('.seg[data-k="needRounds"] button[data-v="7"]').click();
+    await new Promise(r => setTimeout(r, 120));
+    const after = txt();
+    const needOn7 = document.querySelector('.seg[data-k="needRounds"] button.on').dataset.v;
+    // 还原成 RD 断言依赖的 3 胜：这条只验证「文案跟随」，不能顺手改掉后面的对局
+    document.querySelector('.seg[data-k="needRounds"] button[data-v="3"]').click();
+    await new Promise(r => setTimeout(r, 120));
+    const rows = {};
+    for (const k of ['modeRounds', 'roundLen', 'modeBio', 'modeTdm']) {
+      const el = document.querySelector('.' + k);
+      rows[k] = el && el.getBoundingClientRect().height > 0 ? 'shown' : 'hidden';
+    }
+    return { initial, after, needOn: needOn7, restored: txt(), rows };
+  });
+  ok('RS 菜单回合数文案跟随所选（3->7）', /先赢 7 回合/.test(rsCopy.after) && /抢 7 胜/.test(rsCopy.after) && /先赢 3 回合/.test(rsCopy.initial) && /抢 3 胜/.test(rsCopy.initial), JSON.stringify(rsCopy));
+  ok('RS 回合专属行显示、对局长度隐藏', rsCopy.rows.modeRounds === 'shown' && rsCopy.rows.roundLen === 'hidden' && rsCopy.rows.modeBio === 'hidden' && rsCopy.rows.modeTdm === 'hidden', JSON.stringify(rsCopy.rows));
+  ok('RS 点击 seg 后 active 跟随，且已还原 3 胜（不污染后续 RD 断言）', rsCopy.needOn === '7' && /先赢 3 回合/.test(rsCopy.restored), 'needOn=' + rsCopy.needOn + ' restored=' + rsCopy.restored);
   await pr.evaluate(() => document.getElementById('btnStart').click());
   await pr.waitForFunction(() => window.__g.game.playing, null, { timeout: 30000 });
   const rd = await pr.evaluate(() => {

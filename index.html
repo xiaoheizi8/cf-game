@@ -80,7 +80,7 @@
           <div class="modes" id="modeSel">
             <button class="mcard" data-m="bio"><b>生化模式</b><small>生化金字塔 · 感染 / 幽灵猎手</small></button>
             <button class="mcard" data-m="tdm"><b>团队竞技</b><small>运输船 · 保卫者 vs 潜伏者</small></button>
-            <button class="mcard" data-m="rounds"><b>回合歼灭</b><small>运输船 · 单命 · 抢 5 胜</small></button>
+            <button class="mcard" data-m="rounds"><b>回合歼灭</b><small id="rdCardSub">运输船 · 单命 · 抢 5 胜</small></button>
           </div>
           <a class="classic" href="cf.html" target="_blank" rel="noopener">想玩最初那版单文件运输船？点这里直接开 ↗</a>
         </div>
@@ -105,9 +105,19 @@
             <button data-v="easy">新兵</button><button data-v="normal">普通</button><button data-v="hard">老兵</button>
           </div>
         </div>
-        <div class="opt"><div class="lab">回合时长</div>
+        <div class="opt roundLen"><div class="lab">对局长度</div>
           <div class="seg" data-k="round">
             <button data-v="120">2 分钟</button><button data-v="180">3 分钟</button><button data-v="300">5 分钟</button>
+          </div>
+        </div>
+        <div class="opt modeRounds"><div class="lab">抢几回合</div>
+          <div class="seg" data-k="needRounds">
+            <button data-v="3">3 胜</button><button data-v="5">5 胜</button><button data-v="7">7 胜</button>
+          </div>
+        </div>
+        <div class="opt modeRounds"><div class="lab">单回合时长</div>
+          <div class="seg" data-k="roundTime">
+            <button data-v="90">90 秒</button><button data-v="150">2.5 分</button><button data-v="240">4 分钟</button>
           </div>
         </div>
         <div class="opt modeBio"><div class="lab">幽灵形态</div>

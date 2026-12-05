@@ -200,7 +200,7 @@ export class Game {
     this.halfAt = cfg.needRounds || 5;
     this.rnd = {
       no: 1, wins: [0, 0], need: cfg.needRounds || 5,
-      left: cfg.roundTime || 75, brk: cfg.breakTime || 6,
+      left: cfg.roundTime || 150, brk: cfg.breakTime || 6,
       live: false, played: 0, winner: ''
     };
     if (cfg.mode === 'rounds') this.timeLeft = this.rnd.brk;
@@ -675,7 +675,7 @@ export class Game {
   private nextRound() {
     const r = this.rnd;
     r.no++;
-    r.left = this.cfg.roundTime || 75;
+    r.left = this.cfg.roundTime || 150;
     r.brk = this.cfg.breakTime || 6;
     r.live = false;
     // 半场换边：已打回合数过半时交换阵营。阵营在这里只是队伍标签
