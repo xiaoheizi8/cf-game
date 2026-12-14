@@ -1,3 +1,4 @@
+import { activate, cast, edge, strike, vitals, recordKill } from "./combat.js";
 export const modes = [
   {
     title: "团队竞技",
@@ -18,7 +19,7 @@ export const modes = [
     en: "OUTBREAK",
     size: "单人生存",
     goal: "3 波入侵",
-    desc: "抵御三波感染者，波次之间恢复生命和弹药。阵亡即失败。",
+    desc: "抵御三波入侵，累计击杀 6 名感染者后可变身裂隙猎手。",
   },
 ];
 export const maps = ["雾港码头", "赤沙工厂", "零号实验场"];
@@ -239,12 +240,37 @@ export class Match {
         .sort((a, b) => b.v - a.v);
       [x, z] = spots[0].p;
     }
-    const hp = this.bio && a.id ? 55 + this.wave * 24 : 100;
+    const boss = this.bio && !this.opts.online && this.wave === 3 && a.id === 9;
+    const runner =
+      this.bio &&
+      !this.opts.online &&
+      this.wave >= 2 &&
+      a.id > 0 &&
+      a.id % 3 === 0 &&
+      !boss;
+    if (boss) a.name = "裂隙巨兽";
+    if (runner) a.name = "疾行者 " + a.id;
+    const hp = a.hunter
+      ? a.max
+      : boss
+        ? 420
+        : runner
+          ? 75
+          : this.bio && a.id
+            ? 55 + this.wave * 24
+            : 100;
     Object.assign(a, {
       x,
       z,
       hp,
       max: hp,
+      boss,
+      runner,
+      armor: a.hunter ? 50 : 0,
+      armorUntil: 0,
+      skillAt: 0,
+      hitUntil: 0,
+      chainUntil: 0,
       yaw: Math.atan2(-x, z),
       dead: 0,
       shield: first ? 0 : 1.1,
@@ -268,11 +294,22 @@ export class Match {
     this.intermission = 0;
     this.emit("wave");
   }
+  transform() {
+    return activate(this);
+  }
+  ability() {
+    return cast(this, clear, dist);
+  }
   get gun() {
+    if (this.me.hunter) return edge;
     return this.opts.online && this.me.team ? claw : this.kit[this.slot];
   }
   switch(s) {
-    if (this.slot !== s && !(this.opts.online && this.me.team)) {
+    if (
+      !this.me.hunter &&
+      this.slot !== s &&
+      !(this.opts.online && this.me.team)
+    ) {
       this.slot = s;
       this.aim = false;
       this.reload = 0;
@@ -300,7 +337,10 @@ export class Match {
         if (p.hp >= p.max) continue;
         p.hp = Math.min(p.max, p.hp + 50);
       } else if (drop.type === 1) p.power = this.clock + 10;
-      else {
+      else if (p.hunter) {
+        if (p.armor >= 50) continue;
+        p.armor = 50;
+      } else {
         p.energy = this.clock + 12;
         this.reload = 0;
         this.ammo = this.kit.map((w) => w.cap);
@@ -315,13 +355,14 @@ export class Match {
     if (free({ x: a.x + x, z: a.z }, this.boxes)) a.x += x;
     if (free({ x: a.x, z: a.z + z }, this.boxes)) a.z += z;
   }
-  hurt(a, b, n) {
+  hurt(a, b, n, critical = false) {
     if (b.shield > 0 || this.done || b.dead) return;
-    b.hp = Math.max(0, b.hp - n);
-    if (b === this.me) this.emit("hurt", a);
+    const info = strike(a, b, n, this.clock, critical);
+    if (b === this.me) this.emit("hurt", info);
     if (!b.hp) {
       b.d++;
       a.k++;
+      recordKill(a, this.clock);
       b.dead = this.bio ? 999 : 2.5;
       if (!this.ffa) this.score[a.team]++;
       this.feed.unshift({
@@ -331,7 +372,7 @@ export class Match {
         me: a === this.me,
       });
       this.feed.length = Math.min(4, this.feed.length);
-      if (a === this.me) this.emit("kill", b);
+      if (a === this.me) this.emit("kill", info);
       if (this.bio) {
         if (b === this.me) this.finish(false);
         else if (this.all.slice(1).every((c) => c.dead)) {
@@ -340,11 +381,16 @@ export class Match {
         }
       } else if (this.ffa ? a.k >= 12 : this.score[a.team] >= 20)
         this.finish(a.team === 0);
-    } else if (a === this.me) this.emit("hit", b);
+    } else if (a === this.me) this.emit("hit", info);
   }
   finish(win) {
     this.done = {
       win,
+      dealt: this.me.dealt || 0,
+      taken: this.me.taken || 0,
+      absorbed: this.me.absorbed || 0,
+      best: this.me.best || 0,
+      crit: this.me.crit || 0,
       k: this.me.k,
       d: this.me.d,
       mode: this.opts.mode,
@@ -362,6 +408,7 @@ export class Match {
     if (!(p.energy > this.clock)) this.ammo[this.slot] -= Number(!!w.cap);
     this.cool = w.delay;
     p.shield = 0;
+    if (p.hunter) p.slash = this.clock + 0.28;
     this.emit(w.cap ? "shot" : "slice");
     let target,
       near = w.range,
@@ -387,7 +434,7 @@ export class Match {
           : side > d * 0.8
       )
         continue;
-      if (w.id === 10) {
+      if (w.id === 10 || w === edge) {
         this.hurt(
           p,
           b,
@@ -402,7 +449,7 @@ export class Match {
     if (target) {
       const damage = Math.round(w.damage * (p.power > this.clock ? 1.5 : 1));
       if (w.id === 9) target.slow = this.clock + 1.5;
-      this.hurt(p, target, damage * (head ? 2 : 1));
+      this.hurt(p, target, damage * (head ? 2 : 1), head);
       if (w.id === 8) {
         const chain = this.all
           .filter(
@@ -432,7 +479,13 @@ export class Match {
       let nearest = Infinity;
       for (const b of this.all) {
         if (b.team === a.team || b.dead) continue;
-        const v = dist(a, b) + (clear(a, b, this.boxes) ? 0 : 18);
+        const visible = clear(a, b, this.boxes);
+        const focus =
+          visible && !this.bio
+            ? (b === a.target ? 2 : 0) + (b.hp <= 35 ? 1.5 : 0)
+            : 0;
+        const v =
+          dist(a, b) + (visible ? 0 : 18) + (b.shield > 0 ? 9 : 0) - focus;
         if (v < nearest) {
           nearest = v;
           a.target = b;
@@ -442,26 +495,64 @@ export class Match {
         a.target = null;
         return;
       }
-      a.node = this.guide(a, a.target);
+      // Injured competitors break contact to reach an available medical crate.
+      const medical = this.drops[0];
+      a.recover =
+        !this.bio &&
+        a.hp < 35 &&
+        medical.ready <= this.clock &&
+        dist(a, medical) < 12;
+      if (
+        a.recover &&
+        dist(a, medical) < 1.45 &&
+        clear(a, medical, this.boxes)
+      ) {
+        a.hp = Math.min(a.max, a.hp + 50);
+        medical.ready = this.clock + 22;
+        a.recover = false;
+      }
+      a.node = this.guide(a, a.recover ? medical : a.target);
     }
     const b = a.target;
     if (!b || b.dead) return;
     const visible = clear(a, b, this.boxes),
       d = dist(a, b),
-      goal = clear(a, b, this.boxes, 0.425) ? b : a.node;
+      goal = !a.recover && clear(a, b, this.boxes, 0.425) ? b : a.node;
     a.yaw = Math.atan2(goal.x - a.x, a.z - goal.z);
     const speed =
       dt *
       (a.slow > this.clock ? 0.65 : 1) *
-      (this.bio ? 1.42 + 0.3 * this.wave + 0.36 * lv : 2.85);
+      (this.bio ? 1.42 + 0.3 * this.wave + 0.36 * lv : 2.85) *
+      (a.runner ? 1.6 : a.boss ? 0.88 : 1);
+    if (a.boss) {
+      if (a.windup) {
+        if (this.clock < a.windup) return;
+        a.windup = 0;
+        a.blast = this.clock + 0.55;
+        a.nextBlast = this.clock + 5;
+        if (visible && d <= 4) this.hurt(a, b, 42 + lv * 6);
+        return;
+      }
+      if (d <= 3.6 && visible && !(a.nextBlast > this.clock)) {
+        a.windup = this.clock + 1.2;
+        this.emit("alarm");
+        return;
+      }
+    }
     const step =
       goal !== b || !visible || d > (this.bio ? 1.2 : 7)
         ? Math.min(dist(a, goal), speed)
-        : 0;
+        : !this.bio && d < 3
+          ? -speed * 0.72
+          : 0;
     const side =
-      this.bio || !visible || goal !== b
+      !visible || goal !== b
         ? 0
-        : Math.sin(this.clock * 2 + a.id) * speed * 0.7;
+        : this.bio
+          ? a.runner && d > 3 && d < 10
+            ? (a.id === 3 ? 1 : -1) * speed * 0.36
+            : 0
+          : Math.sin(this.clock * 2 + a.id) * speed * 0.7;
     let sx = 0,
       sz = 0;
     for (const other of this.all) {
@@ -478,11 +569,20 @@ export class Match {
       Math.sin(a.yaw) * step + Math.cos(a.yaw) * side + sx,
       -Math.cos(a.yaw) * step + Math.sin(a.yaw) * side + sz,
     );
-    if (visible && a.wait <= 0 && d < (this.bio ? 1.55 : 28)) {
+    if (!a.recover && visible && a.wait <= 0 && d < (this.bio ? 1.55 : 28)) {
       a.wait = this.bio ? 0.83 : 0.43 + Math.random() * 0.35;
+      a.shield = 0;
       this.emit("enemy", a);
       if (this.bio || Math.random() < (b.id ? 0.46 : 0.27 + 0.135 * lv))
-        this.hurt(a, b, this.bio ? 9 + lv * 4 : b.id ? 21 : 11 + lv * 4);
+        this.hurt(
+          a,
+          b,
+          this.bio
+            ? (a.boss ? 24 : a.runner ? 7 : 9) + lv * 4
+            : b.id
+              ? 21
+              : 11 + lv * 4,
+        );
     }
   }
   step(dt, input = {}) {
@@ -511,6 +611,7 @@ export class Match {
   control(dt, input) {
     const a = this.me;
     if (a.dead) return;
+    vitals(a, this.clock);
     this.cool = Math.max(0, this.cool - dt);
     if (this.reload > 0 && (this.reload = Math.max(0, this.reload - dt)) === 0)
       this.ammo[this.slot] = this.gun.cap;
@@ -519,13 +620,17 @@ export class Match {
       s =
         (dt *
           (a.slow > this.clock ? 0.65 : 1) *
-          (this.opts.online && a.team
-            ? 7.65
-            : this.aim
-              ? 3
-              : input.run
-                ? 7
-                : 5.2)) /
+          (a.hunter
+            ? 7.1
+            : this.opts.online && a.team
+              ? a.rush > this.clock
+                ? 10.5
+                : 7.65
+              : this.aim
+                ? 3
+                : input.run
+                  ? 7
+                  : 5.2)) /
         Math.max(1, Math.hypot(x, z));
     this.move(
       a,

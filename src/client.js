@@ -2,6 +2,8 @@
 export function bindRoom(link, game) {
   let pendingLoad = false,
     tap = false,
+    transform = false,
+    skill = false,
     nextSend = 0,
     chosen = 0;
   function receive(s) {
@@ -41,10 +43,10 @@ export function bindRoom(link, game) {
       jump: me.jump || 0,
       feed: s.feed.map((f) => ({ ...f, me: f.id === link.id })),
     });
-    if (me.team) game.aim = false;
-    for (const [type, name] of s.events) {
+    if (me.team || me.hunter) game.aim = false;
+    for (const [type, info] of s.events) {
       if (type === "infect") game.changed = s.clock + 2.5;
-      game.emit(type, { name });
+      game.emit(type, info);
     }
     if (s.winner != null) {
       game.victor = s.winner;
@@ -52,12 +54,20 @@ export function bindRoom(link, game) {
     }
   }
   game.switch = (s) => {
-    if (!game.me.team) {
+    if (!game.me.team && !game.me.hunter) {
       chosen = s;
       game.slot = s;
       game.aim = false;
       nextSend = 0;
     }
+  };
+  game.transform = () => {
+    transform = true;
+    nextSend = 0;
+  };
+  game.ability = () => {
+    skill = true;
+    nextSend = 0;
   };
   game.fire = () => {
     tap = true;
@@ -79,8 +89,10 @@ export function bindRoom(link, game) {
       aim: game.aim,
       load: pendingLoad,
       tap,
+      transform,
+      skill,
     });
-    pendingLoad = tap = false;
+    pendingLoad = tap = transform = skill = false;
   }
   game.step = (dt, state) => {
     send(performance.now(), state);
@@ -92,7 +104,7 @@ export function bindRoom(link, game) {
       }
   };
   game.idle = () => {
-    tap = false;
+    tap = transform = skill = false;
     send(0, {}, true);
   };
   link.receive = receive;

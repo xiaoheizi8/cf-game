@@ -6,8 +6,9 @@ import {
   ArrowUp,
   Scan,
   Skull,
-  HeartPulse,
 } from "lucide-react";
+import { CombatHud, Vital, Skills, feedback } from "./CombatHud";
+import { roleName } from "./combat";
 import { bindRoom } from "./client";
 import { Match, clamp, modes, maps, supplies } from "./game";
 import { arena } from "./view";
@@ -17,6 +18,12 @@ export function tone(name, enabled = true) {
   ctx ??= new AudioContext();
   if (ctx.state === "suspended") ctx.resume().catch(() => {});
   const [hz, dur, vol] = {
+    awaken: [1450, 0.75, 0.12],
+    pulse: [245, 0.45, 0.13],
+    barrier: [830, 0.3, 0.08],
+    rush: [90, 0.38, 0.095],
+    alarm: [325, 0.35, 0.12],
+    evolve: [564, 0.45, 0.1],
     shot: [146, 0.105, 0.105],
     slice: [420, 0.13, 0.052],
     load: [590, 0.2, 0.035],
@@ -88,7 +95,17 @@ function Radar({ game: g }) {
                 cx={a.x}
                 cy={a.z}
                 r=".88"
-                fill={a.team ? (g.bio ? "#93ff48" : "#ff534a") : "#4bcaff"}
+                fill={
+                  a.boss
+                    ? "#ff5544"
+                    : a.hunter
+                      ? "#55ffff"
+                      : a.team
+                        ? g.bio
+                          ? "#93ff48"
+                          : "#ff534a"
+                        : "#4bcaff"
+                }
               />
             ),
         )}
@@ -149,7 +166,7 @@ function Hud({ g, input }) {
       <div className="buff">
         {net && (
           <span style={{ color: p.team ? "#aaff59" : "#8fd9ff" }}>
-            {p.team ? "感染者" : "人类"} · {g.room}
+            {roleName(p)} · {g.room}
           </span>
         )}
         {p.power > t && (
@@ -157,6 +174,7 @@ function Hud({ g, input }) {
             超载 {Math.ceil(p.power - t)}s
           </span>
         )}
+        {p.rush > t && <span>狂奔 {Math.ceil(p.rush - t)}s</span>}
         {p.energy > t && (
           <span style={{ color: supplies[2].color }}>
             无限弹药 {Math.ceil(p.energy - t)}s
@@ -166,7 +184,10 @@ function Hud({ g, input }) {
       </div>
       {p.picked > t && (
         <div className="pickup" style={{ color: supplies[p.pickup].color }}>
-          ◆ {supplies[p.pickup].effect}
+          ◆{" "}
+          {p.hunter && p.pickup === 2
+            ? "猎手护盾补满"
+            : supplies[p.pickup].effect}
         </div>
       )}
       <div className="feed">
@@ -180,15 +201,8 @@ function Hud({ g, input }) {
         )}
       </div>
       {g.damage > t && <div className="red" />}
-      <div className="life">
-        <HeartPulse /> <b>{p.hp}</b>
-        <i>
-          <u style={{ width: (100 * p.hp) / p.max + "%" }} />
-        </i>
-        <span>
-          击杀 {p.k}　阵亡 {p.d}
-        </span>
-      </div>
+      <CombatHud g={g} />
+      <Vital g={g} />
       <div className="ammo">
         <strong>
           {w.name} · {w.code}
@@ -212,7 +226,9 @@ function Hud({ g, input }) {
               : g.killed > t
                 ? "✦ 击杀  " + g.victim
                 : p.shield > 0
-                  ? "重生保护"
+                  ? p.awakening > t
+                    ? "觉醒保护"
+                    : "重生保护"
                   : w.cap && !g.ammo[g.slot]
                     ? "弹药耗尽 · 换弹"
                     : ""}
@@ -251,7 +267,7 @@ function Hud({ g, input }) {
             ))}
         </div>
       )}
-      {!g.opts.touch && t < 9 && (
+      {!g.opts.touch && t < (g.bio ? 5 : 9) && (
         <div className="hint">
           WASD 移动　空格 跳跃　左键 攻击　右键 瞄准　R 换弹　1–3 切换　Tab
           战绩　Esc {net ? "菜单" : "暂停"}
@@ -282,6 +298,7 @@ export default function Battle({ options, exit, save, replay, link }) {
     const game = new Match({ ...options, touch }, (type, b) => {
       tone(type, options.volume);
       if (type === "wave") return;
+      feedback(game, type, b);
       if (type === "enemy") b.flash = game.clock + 0.085;
       if (type === "hit" || type === "kill") game.hit = game.clock + 0.15;
       if (type === "kill") {
@@ -342,6 +359,8 @@ export default function Battle({ options, exit, save, replay, link }) {
       game.pitch = clamp(game.pitch - y * s, -1.15, 1.15);
     }
     function action(k) {
+      if (k === "KeyF") game.transform();
+      if (k === "KeyE") game.ability();
       if (k === "KeyR") game.load();
       if (k.startsWith("Digit") && [1, 2, 3].includes(+k[5]))
         game.switch(+k[5] - 1);
@@ -473,6 +492,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       {status === "play" && g && (
         <>
           <Hud g={g} input={input} />
+          <Skills g={g} />
           <button
             className="pause"
             title={link ? "对局菜单" : "暂停"}
@@ -500,7 +520,7 @@ export default function Battle({ options, exit, save, replay, link }) {
               <button {...press("jump")}>
                 <ArrowUp />
               </button>
-              {!(link && g.me.team) && (
+              {!g.me.hunter && !(link && g.me.team) && (
                 <>
                   <button onClick={() => action("KeyR")}>
                     <RefreshCw />
@@ -544,6 +564,11 @@ export default function Battle({ options, exit, save, replay, link }) {
                     <br />
                   </>
                 )}
+                造成伤害 {end.dealt}　承受伤害 {end.taken}　护盾吸收{" "}
+                {end.absorbed}
+                <br />
+                最高连击 {end.best}　暴击 {end.crit}
+                <br />
                 击杀 {end.k}　阵亡 {end.d}　用时 {end.seconds} 秒　+
                 {end.k * 10 + (end.win ? 100 : 30)} XP
               </p>
@@ -551,6 +576,13 @@ export default function Battle({ options, exit, save, replay, link }) {
               <p>请启用浏览器硬件加速并使用支持 WebGL 2 的浏览器。</p>
             ) : (
               <p>
+                {g?.bio && (
+                  <>
+                    F 变身猎手，E 使用技能。手机点击对应技能键。屏障抵挡 40
+                    伤害，星潮震退近敌，狂奔消耗 25 生命。
+                    <br />
+                  </>
+                )}
                 {link &&
                   "联机对局不会暂停。人类靠近菱形补给箱即可拾取，感染者使用裂变爪。"}
                 {touch

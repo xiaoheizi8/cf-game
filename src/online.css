@@ -14,6 +14,18 @@
 .roomScene .roomCode strong {
   margin-left: 8px;
 }
+.guide {
+  margin-top: 12px;
+  font-size: 14px;
+}
+.guide summary {
+  cursor: pointer;
+  color: var(--y);
+  font-weight: 700;
+}
+.guide p {
+  margin-top: 8px;
+}
 .room small {
   margin: 4px 0 12px;
 }

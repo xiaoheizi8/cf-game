@@ -1,4 +1,5 @@
 import { supplies, claw } from "./game";
+import { edge } from "./combat";
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -54,7 +55,32 @@ export function weapon(w) {
     a = w.color;
   const block = (x, y, z, width, h, d, c, rx = 0) =>
     b(x, y, z, width, h, d, c, rx, 0, 0, 0.012);
-  if (w.id === 11) {
+  if (w === edge) {
+    for (const s of [-1, 1]) {
+      block(s * 0.31, -0.09, 0.01, 0.105, 0.12, 0.35, dark);
+      for (let i = 0; i < 15; i++) {
+        const theta = (i - 7) * 0.12;
+        const z = -0.35 - 0.42 * Math.sin(theta),
+          x = s * (0.31 - 0.23 * (1 - Math.cos(theta)));
+        b(x, 0, z, 0.056, 0.083, 0.062, 0x104a6a, 0, s * theta * 0.58, 0);
+        b(
+          x + s * 0.033,
+          0.025,
+          z,
+          0.019,
+          0.052,
+          0.061,
+          a,
+          0,
+          s * theta * 0.58,
+          0,
+        );
+        b(x, 0.041, z, 0.027, 0.012, 0.061, 0xe2ffff, 0, s * theta * 0.58, 0);
+      }
+      block(s * 0.31, 0, -0.12, 0.139, 0.12, 0.12, 0x2b8abc);
+      block(s * 0.31, 0.065, -0.12, 0.085, 0.02, 0.07, a);
+    }
+  } else if (w.id === 11) {
     block(0, 0, 0, 0.24, 0.12, 0.22, 0x213529);
     for (let i = -1; i <= 1; i++) {
       block(i * 0.083, 0.018, -0.18, 0.06, 0.07, 0.32, 0x40753a, 0.23);
@@ -363,10 +389,32 @@ function field(scene, game) {
   mesh.castShadow = mesh.receiveShadow = true;
   scene.add(mesh);
 }
-function actor(bio, friend) {
+function actor(bio, friend, a) {
   const { box: b, build } = model(),
-    c = bio ? 0x72f33e : friend ? 0x32bbff : 0xff4138;
-  const armor = bio ? 0x30482e : friend ? 0x154e87 : 0x9b3435;
+    c = a.hunter
+      ? 0x56ffff
+      : a.boss
+        ? 0xff4833
+        : a.runner
+          ? 0xffbd38
+          : a.carrier
+            ? 0xbd84ff
+            : bio
+              ? 0x72f33e
+              : friend
+                ? 0x32bbff
+                : 0xff4138;
+  const armor = a.hunter
+    ? 0xdcedff
+    : a.boss
+      ? 0x691a2b
+      : a.carrier
+        ? 0x4a2455
+        : bio
+          ? 0x30482e
+          : friend
+            ? 0x154e87
+            : 0x9b3435;
   const group = new T.Group();
   b(0, 1.17, 0, 0.6, 0.73, 0.4, armor, 0, 0, 0, 0.1);
   b(0, 1.19, -0.19, 0.48, 0.42, 0.12, dark);
@@ -379,12 +427,32 @@ function actor(bio, friend) {
     b(0.34 * s, 1.24, -0.17, 0.22, 0.52, 0.25, armor, 1, 0, 0, 0.06);
     b(0.35 * s, 1.16, -0.42, 0.2, 0.21, 0.44, dark);
     b(0.35 * s, 1.32, -0.07, 0.252, 0.09, 0.33, c);
+    if (a.hunter) {
+      b(s * 0.39, 1.6, 0.19, 0.13, 0.86, 0.17, c, 0.4, 0, -s * 0.5);
+      b(s * 0.4, 1.32, -0.78, 0.065, 0.13, 0.65, c, -0.24, 0, 0);
+      b(s * 0.15, 1.96, 0.1, 0.065, 0.34, 0.07, c, 0, 0, -s * 0.4);
+    }
+    if (a.boss || a.carrier) {
+      for (let k = 0; k < 3; k++)
+        b(
+          s * (0.25 + k * 0.12),
+          1.58,
+          0.12,
+          0.105,
+          0.75 - k * 0.11,
+          0.15,
+          c,
+          0.37,
+          0,
+          -s * (k + 1) * 0.25,
+        );
+    }
     if (bio) {
       b(0.35 * s, 1.19, -0.71, 0.08, 0.11, 0.28, c);
       b(0.26 * s, 1.63, 0, 0.09, 0.57, 0.1, c, 0, 0, -s * 0.5);
     }
   }
-  if (!bio) b(0.23, 1.32, -0.53, 0.17, 0.19, 0.89, dark);
+  if (!bio && !a.hunter) b(0.23, 1.32, -0.53, 0.17, 0.19, 0.89, dark);
   group.add(build());
   for (let s of [-1, 1]) {
     const leg = model();
@@ -423,8 +491,23 @@ function tag(a) {
   ctx.textAlign = "center";
   ctx.fillStyle = "#071323cd";
   ctx.fillRect(0, 0, 384, 84);
-  ctx.fillStyle = a.team ? "#a5ff67" : "#82e2ff";
-  ctx.fillText(a.name, 192, 52, 360);
+  ctx.fillStyle = a.hunter
+    ? "#50ffff"
+    : a.carrier
+      ? "#cf91fc"
+      : a.boss
+        ? "#ff7655"
+        : a.runner
+          ? "#ffbc40"
+          : a.team
+            ? "#a5ff67"
+            : "#82e2ff";
+  ctx.fillText(
+    (a.hunter ? "猎手 · " : a.carrier ? "感染源 · " : "") + a.name,
+    192,
+    52,
+    360,
+  );
   ctx.fillRect(0, 73, 384, 10);
   const tex = new T.CanvasTexture(el);
   tex.colorSpace = T.SRGBColorSpace;
@@ -433,6 +516,17 @@ function tag(a) {
   );
   label.position.y = 2.38;
   label.scale.set(1.55, 0.34, 1);
+  label.userData.update = (unit) => {
+    if (unit.hp === label.userData.hp) return;
+    label.userData.hp = unit.hp;
+    ctx.clearRect(0, 72, 384, 12);
+    ctx.save();
+    ctx.fillStyle = "#131d2e";
+    ctx.fillRect(0, 72, 384, 12);
+    ctx.restore();
+    ctx.fillRect(0, 72, (384 * unit.hp) / unit.max, 12);
+    tex.needsUpdate = true;
+  };
   return label;
 }
 function crate(drop) {
@@ -490,6 +584,116 @@ function crate(drop) {
   mesh.position.set(drop.x, 0, drop.z);
   return mesh;
 }
+// Reuse effect meshes across frames, including simultaneous pulses in a room.
+function effects(scene) {
+  const pool = [];
+  function ring() {
+    const group = new T.Group();
+    const mat = new T.MeshBasicMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide,
+    });
+    const rim = new T.Mesh(new T.RingGeometry(0.946, 1, 64), mat);
+    rim.rotation.x = -Math.PI / 2;
+    const disc = new T.Mesh(new T.CircleGeometry(1, 64), mat.clone());
+    disc.rotation.x = -Math.PI / 2;
+    const wall = new T.Mesh(
+      new T.CylinderGeometry(0.98, 1, 1, 48, 1, true),
+      mat.clone(),
+    );
+    wall.position.y = 0.5;
+    const sparks = new T.InstancedMesh(
+      new T.OctahedronGeometry(0.036),
+      mat,
+      32,
+    );
+    group.add(rim, disc, wall, sparks);
+    scene.add(group);
+    return group;
+  }
+  const dummy = new T.Object3D();
+  return (units, t) => {
+    let index = 0;
+    for (const a of units) {
+      if (a.dead) continue;
+      const warning = a.windup > t,
+        blast = a.blast > t,
+        pulse = a.pulse > t,
+        awaken = a.awakening > t,
+        rush = a.rush > t;
+      if (!(warning || blast || pulse || awaken || rush || a.armor)) continue;
+      const effect = (pool[index] ??= ring());
+      index++;
+      effect.visible = true;
+      const point = pulse ? a.origin : a;
+      effect.position.set(point.x, 0.04, point.z);
+      const [rim, disc, wall, sparks] = effect.children;
+      const color =
+        warning || blast
+          ? 0xff3928
+          : rush
+            ? 0xb2ff36
+            : awaken || pulse
+              ? 0x58faff
+              : 0x4f9cff;
+      const fraction = pulse
+        ? 1 - (a.pulse - t) / 0.55
+        : blast
+          ? 1 - (a.blast - t) / 0.55
+          : awaken
+            ? 1 - (a.awakening - t) / 1.4
+            : 0;
+      const radius = warning
+        ? 4
+        : pulse
+          ? 6 * Math.sqrt(fraction)
+          : blast
+            ? 4 * Math.sqrt(fraction)
+            : awaken
+              ? 1 + 2 * fraction
+              : 0.71;
+      rim.scale.setScalar(radius);
+      disc.scale.setScalar(radius);
+      const height = warning
+        ? 0.12
+        : pulse || blast
+          ? 1.45 * (1 - fraction)
+          : awaken
+            ? 2.25
+            : 0.32;
+      wall.scale.set(radius, height, radius);
+      wall.position.y = height / 2;
+      const opacity = warning
+        ? 0.65 + Math.sin(t * 21) * 0.32
+        : pulse || awaken || blast
+          ? 1 - fraction
+          : 0.64;
+      for (const part of [disc, rim, wall]) part.material.color.set(color);
+      rim.material.opacity = opacity;
+      disc.material.opacity = opacity * (warning ? 0.36 : 0.1);
+      wall.material.opacity = opacity * 0.25;
+      sparks.visible = !!(warning || pulse || awaken || blast || rush);
+      if (sparks.visible) {
+        for (let i = 0; i < 32; i++) {
+          const theta = i * 2.4 + t,
+            phase = (i * 0.372 + t * 1.6) % 1;
+          dummy.position.set(
+            Math.cos(theta) * radius,
+            phase * (warning ? 0.48 : 2.2),
+            Math.sin(theta) * radius,
+          );
+          dummy.scale.set(1, 3.5 * (1 - phase), 1);
+          dummy.updateMatrix();
+          sparks.setMatrixAt(i, dummy.matrix);
+        }
+        sparks.instanceMatrix.needsUpdate = true;
+        sparks.frustumCulled = false;
+      }
+    }
+    while (index < pool.length) pool[index++].visible = false;
+  };
+}
 export function arena(canvas, game) {
   const renderer = new T.WebGLRenderer({
     canvas,
@@ -516,7 +720,8 @@ export function arena(canvas, game) {
   field(scene, game);
   const arms = new T.Scene(),
     eye = new T.PerspectiveCamera(65, 1, 0.01, 6);
-  const guns = [...game.kit, claw].map(weapon);
+  const guns = [...game.kit, claw, edge].map(weapon);
+  const fx = effects(scene);
   const crates = game.drops.map(crate);
   scene.add(...crates);
   lights(arms);
@@ -546,8 +751,10 @@ export function arena(canvas, game) {
       t = game.clock;
     camera.position.set(p.x, p.dead ? 0.65 : 1.58 + game.jump, p.z);
     camera.rotation.set(game.pitch, -p.yaw, 0, "YXZ");
-    camera.fov = game.aim ? (game.gun.id === 1 ? 29 : 52) : 72;
+    camera.fov =
+      p.rush > t ? 81 : game.aim ? (game.gun.id === 1 ? 29 : 52) : 72;
     camera.updateProjectionMatrix();
+    fx(game.all, t);
     crates.forEach((mesh, i) => {
       mesh.visible = game.drops[i].ready <= t;
       mesh.children[0].position.y = 1.4 + 0.12 * Math.sin(3 * t);
@@ -557,21 +764,45 @@ export function arena(canvas, game) {
     for (let i = 1; i < game.all.length; i++) {
       const a = game.all[i];
       const infected = game.bio && !!a.team;
-      const key = (game.opts.online ? a.id : i) * 2 + Number(infected);
+      const key =
+        (game.opts.online ? a.id : i) * 6 +
+        (a.hunter
+          ? 5
+          : a.carrier
+            ? 4
+            : a.boss
+              ? 3
+              : a.runner
+                ? 2
+                : Number(infected));
       if (!bots[key]) {
-        bots[key] = actor(infected, !a.team);
-        if (game.opts.online) bots[key].add(tag(a));
+        bots[key] = actor(infected, !a.team, a);
+        bots[key].add(tag(a));
         scene.add(bots[key]);
       }
-      const bot = bots[key];
+      const bot = bots[key],
+        label = bot.children[5];
+      label.visible =
+        !!game.opts.online || a.boss || a.runner || a.hitUntil + 1.5 > t;
+      if (label.visible) label.userData.update(a);
+      if (a.boss) bot.scale.set(1.48, 1.08, 1.48);
+      else if (a.carrier) bot.scale.set(1.15, 1, 1.15);
       bot.children[0].material.emissive.set(
-        a.arc > t
-          ? 0x951fff
-          : a.slow > t
-            ? 0x00769d
-            : a.shield > 0
-              ? 0x293f4e
-              : 0,
+        a.hitUntil > t
+          ? 0xdc5627
+          : a.windup > t
+            ? 0xff2511
+            : a.rush > t
+              ? 0x72a521
+              : a.armor
+                ? 0x15487e
+                : a.arc > t
+                  ? 0x951fff
+                  : a.slow > t
+                    ? 0x00769d
+                    : a.shield > 0
+                      ? 0x293f4e
+                      : 0,
       );
       bot.visible = !a.dead;
       bot.position.set(a.x, a.jump || 0, a.z);
@@ -584,7 +815,7 @@ export function arena(canvas, game) {
     renderer.clear();
     renderer.render(scene, camera);
     if (p.dead || (game.aim && game.gun.id === 1)) return;
-    const held = game.gun === claw ? 3 : game.slot;
+    const held = game.gun === edge ? 4 : game.gun === claw ? 3 : game.slot;
     guns.forEach((g, i) => (g.visible = i === held));
     const gun = guns[held],
       w = game.gun,
@@ -592,7 +823,14 @@ export function arena(canvas, game) {
     const load = game.reload ? Math.sin((Math.PI * game.reload) / w.load) : 0;
     const sway = Math.sin(t * 11) * (moving ? 0.014 : 0.002);
     const offset = Math.min(1, eye.aspect / 0.98);
-    if (w.cap) {
+    if (w === edge) {
+      const swing = Math.sin(kick * Math.PI);
+      gun.position.set(0, -0.285 + sway + 0.09 * swing, -0.56);
+      gun.scale.x = offset;
+      gun.rotation.set(0.53 - 0.44 * swing, 0, 0.34 * swing);
+      gun.material.emissive.set(swing > 0.5 ? 0x226277 : 0x082035);
+      flash.visible = false;
+    } else if (w.cap) {
       gun.position.set(
         (game.aim ? 0.13 : 0.245) * offset + sway,
         -0.295 - load * 0.13 + sway,

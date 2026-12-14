@@ -1,0 +1,162 @@
+// Combat rules shared by the offline simulation and the authoritative room.
+export const edge = {
+  id: 12,
+  name: "星潮双弧",
+  code: "Σ",
+  slot: 2,
+  cap: 0,
+  damage: 102,
+  delay: 0.51,
+  range: 3.65,
+  color: 0x59f8ff,
+};
+export const skills = {
+  human: {
+    label: "屏障",
+    icon: "shield",
+    cool: 18,
+    detail: "获得 40 点护盾，持续 6 秒",
+  },
+  hunter: {
+    label: "星潮",
+    icon: "pulse",
+    cool: 10,
+    detail: "震退 6 米内的敌人，造成 90 伤害",
+  },
+  infected: {
+    label: "狂奔",
+    icon: "rush",
+    cool: 12,
+    detail: "消耗 25 生命，加速 3 秒",
+  },
+};
+export const role = (p) =>
+  p.team ? "infected" : p.hunter ? "hunter" : "human";
+export const roleName = (p) =>
+  p.team ? (p.carrier ? "感染源" : "感染者") : p.hunter ? "裂隙猎手" : "人类";
+export const skillFor = (p) => skills[role(p)];
+export function unlock(g) {
+  const p = g.me;
+  if (!g.bio || p.hunter || p.team || p.dead || g.done) return false;
+  if (!g.opts.online) return !g.intermission && p.k >= 6;
+  const left = g.all.filter((a) => !a.team).length;
+  return (
+    g.clock >= 21 && (left <= (g.all.length >= 6 ? 2 : 1) || g.clock >= 81)
+  );
+}
+export function activate(g) {
+  const p = g.me;
+  if (!unlock(g)) return false;
+  const enemies = g.opts.online ? g.all.filter((a) => a.team).length : 3;
+  const hp = 220 + 25 * enemies;
+  Object.assign(p, {
+    hunter: true,
+    hp,
+    max: hp,
+    armor: 50,
+    armorUntil: 0,
+    shield: 1,
+    energy: 0,
+    slow: 0,
+    skillAt: 0,
+    awakening: g.clock + 1.4,
+  });
+  g.reload = 0;
+  g.cool = 0;
+  g.aim = false;
+  g.emit("awaken");
+  return true;
+}
+export function skillReady(g) {
+  const p = g.me;
+  return (
+    g.bio &&
+    !p.dead &&
+    !g.done &&
+    !g.intermission &&
+    (!g.opts.online || g.clock >= 6) &&
+    !(p.skillAt > g.clock) &&
+    (!p.team || p.hp > 25)
+  );
+}
+export function cast(g, clear, dist) {
+  if (!skillReady(g)) return false;
+  const p = g.me,
+    now = g.clock;
+  p.skillAt = now + skillFor(p).cool;
+  if (p.team) {
+    p.hp -= 25;
+    p.healing = 0;
+    p.rush = now + 3;
+    p.healAt = now + 4;
+    p.slow = 0;
+    g.emit("rush", { amount: 25 });
+  } else if (p.hunter) {
+    p.pulse = now + 0.55;
+    p.origin = { x: p.x, z: p.z };
+    p.shield = 0;
+    g.emit("pulse");
+    for (const target of g.all) {
+      const d = dist(p, target);
+      if (
+        !target.team ||
+        target.dead ||
+        target.shield > 0 ||
+        d > 6 ||
+        !clear(p, target, g.boxes)
+      )
+        continue;
+      g.hurt(p, target, 90);
+      if (!target.dead) {
+        const dx = (target.x - p.x) / Math.max(d, 0.01),
+          dz = (target.z - p.z) / Math.max(d, 0.01);
+        for (let i = 0; i < 9; i++) g.move(target, 0.19 * dx, 0.19 * dz);
+        target.slow = now + 1.2;
+      }
+    }
+  } else {
+    p.armor = 40;
+    p.armorUntil = now + 6;
+    g.emit("barrier");
+  }
+  return true;
+}
+export function vitals(p, now) {
+  if (p.armorUntil && p.armorUntil <= now) {
+    p.armor = p.armorUntil = 0;
+  }
+  if (p.team && p.healAt && p.healAt <= now && p.hp < p.max && !p.dead) {
+    p.hp = Math.min(p.max, p.hp + 12);
+    p.healAt = now + 1;
+    p.healing = now + 0.65;
+  }
+}
+export function strike(a, b, damage, now, critical = false) {
+  const blocked = Math.min(b.armor || 0, damage);
+  const lost = Math.min(b.hp, damage - blocked);
+  b.hp -= lost;
+  b.armor = (b.armor || 0) - blocked;
+  b.hitUntil = now + 0.14;
+  b.healAt = now + 4;
+  b.healing = 0;
+  b.taken = (b.taken || 0) + lost;
+  b.absorbed = (b.absorbed || 0) + blocked;
+  a.dealt = (a.dealt || 0) + lost;
+  if (critical) a.crit = (a.crit || 0) + 1;
+  return {
+    amount: lost,
+    blocked,
+    critical,
+    name: b.name,
+    x: b.x,
+    z: b.z,
+    angle: Math.atan2(a.x - b.x, b.z - a.z),
+    hp: b.hp,
+    max: b.max,
+  };
+}
+export function recordKill(p, t) {
+  p.combo = p.chainUntil > t ? p.combo + 1 : 1;
+  p.chainUntil = t + 3.5;
+  p.best = Math.max(p.best || 0, p.combo);
+}

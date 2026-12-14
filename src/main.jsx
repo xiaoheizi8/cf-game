@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef } from "react";
+import Guide from "./Guide";
 import { createRoot } from "react-dom/client";
 import {
   Settings,
@@ -34,6 +35,7 @@ import Battle, { tone } from "./Battle";
 import { showcase } from "./view";
 import "./style.css";
 import "./game.css";
+import "./combat.css";
 const storage = "riftline.v1";
 function read() {
   try {
@@ -160,6 +162,11 @@ function Records({ data }) {
               {a.k} 击杀 / {a.d} 阵亡
             </span>
             <span>{a.seconds}s</span>
+            {a.dealt != null && (
+              <span className="dmgRecord">
+                伤害 {a.dealt}　最高连击 {a.best}
+              </span>
+            )}
             <span>{a.date}</span>
           </div>
         ))
@@ -195,7 +202,9 @@ function Popup({ type, close, data, set }) {
           <X />
         </button>
         <h2>{type}</h2>
-        {type === "对战配置" ? (
+        {type === "生化手册" ? (
+          <Guide />
+        ) : type === "对战配置" ? (
           <>
             <div className="choices">
               {maps.map((s, i) => (
@@ -217,6 +226,9 @@ function Popup({ type, close, data, set }) {
               电脑使用鼠标转向，按住左键连续攻击，右键瞄准。若浏览器未锁定指针，按住鼠标拖动转向。
             </p>
             <p>
+              生化模式按 E 释放技能，按 F 变身，手机点击对应按钮。单人击杀 6
+              个感染者后可变身。猎手双弧能同时击中多个目标，星潮可震退周围的感染者。
+              <br />
               WASD 移动　Shift 冲刺　空格 跳跃　R 换弹
               <br />1 / 2 / 3 切换武器　Tab 查看战绩　Esc 或 P 暂停
             </p>
@@ -421,6 +433,13 @@ function App() {
               </span>
             </div>
             <p>{m.desc}</p>
+            {data.mode === 2 && (
+              <button className="guideBtn" onClick={() => open("生化手册")}>
+                <Biohazard size={17} />
+                生化手册
+                <ChevronRight size={15} />
+              </button>
+            )}
           </section>
           <section className="dock">
             <div className="modes">
