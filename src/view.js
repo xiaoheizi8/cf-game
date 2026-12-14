@@ -1,4 +1,5 @@
-import { supplies, claw } from "./game";
+import { landmarks } from "./landmarks";
+import { supplies, claw, barrett } from "./game";
 import { edge } from "./combat";
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -33,6 +34,11 @@ function model() {
         ry,
         rz,
       ),
+    peak: (x, y, z, r, h, c, angle) => {
+      const g = new T.ConeGeometry(r, h, 6).toNonIndexed();
+      g.computeVertexNormals();
+      part(g, x, y, z, c, 0, angle, 0);
+    },
     tube: (x, y, z, r, h, c, rx = 0, rz = 0) =>
       part(new T.CylinderGeometry(r, r, h, 12), x, y, z, c, rx, 0, rz),
     build: () =>
@@ -80,7 +86,63 @@ export function weapon(w) {
       block(s * 0.31, 0, -0.12, 0.139, 0.12, 0.12, 0x2b8abc);
       block(s * 0.31, 0.065, -0.12, 0.085, 0.02, 0.07, a);
     }
-  } else if (w.id === 11) {
+  } else if (w === barrett) {
+    // Split red ceramic hull, illuminated core and floating emitter rings.
+    const red = 0x991b24,
+      ceramic = 0xeee6da,
+      glow = 0xffb255;
+    block(0, 0, -0.34, 0.17, 0.186, 1.05, dark);
+    block(0, -0.13, 0.03, 0.115, 0.28, 0.13, steel, 0.3);
+    block(0, -0.13, -0.25, 0.14, 0.235, 0.2, dark, -0.25);
+    block(0, -0.22, -0.27, 0.155, 0.055, 0.22, red, -0.25);
+    block(0, 0, 0.28, 0.145, 0.149, 0.37, red);
+    block(0, -0.04, 0.45, 0.155, 0.25, 0.07, dark);
+    block(0, 0.015, -1.05, 0.1, 0.105, 0.54, steel);
+    for (const s of [-1, 1]) {
+      block(s * 0.09, 0.04, -0.45, 0.044, 0.114, 0.85, red);
+      block(s * 0.095, 0.084, -0.39, 0.048, 0.046, 0.68, ceramic);
+      block(s * 0.1, -0.039, -0.5, 0.044, 0.03, 0.72, a);
+      for (let i = 0; i < 6; i++)
+        block(
+          s * 0.113,
+          0.046,
+          -0.47 - i * 0.057,
+          0.013,
+          0.075,
+          0.027,
+          dark,
+          -0.37,
+        );
+      block(s * 0.11, -0.038, -1.04, 0.046, 0.1, 0.43, red, -0.07);
+      block(s * 0.107, -0.099, -0.78, 0.05, 0.18, 0.075, steel, 0.64);
+      block(s * 0.113, 0.043, -0.235, 0.02, 0.07, 0.2, a);
+      for (let i = 0; i < 3; i++)
+        block(
+          s * 0.125,
+          0.046,
+          -0.19 - i * 0.046,
+          0.012,
+          0.047,
+          0.022,
+          ceramic,
+          0.43,
+        );
+    }
+    for (const z of [-0.91, -1.09, -1.24])
+      t(0, 0.016, z, 0.083, 0.038, a, Math.PI / 2);
+    block(0, 0.016, -1.345, 0.2, 0.165, 0.21, dark);
+    block(0, 0.016, -1.39, 0.206, 0.17, 0.036, a);
+    block(0, 0.104, -0.18, 0.13, 0.068, 0.33, steel);
+    t(0, 0.19, -0.155, 0.079, 0.5, dark, Math.PI / 2);
+    for (const z of [-0.393, 0.07]) {
+      t(0, 0.19, z, 0.105, 0.13, steel, Math.PI / 2);
+      t(0, 0.19, z, 0.108, 0.032, red, Math.PI / 2);
+    }
+    t(0, 0.19, 0.14, 0.093, 0.012, dark, Math.PI / 2);
+    t(0, 0.19, 0.148, 0.074, 0.01, a, Math.PI / 2);
+    t(0, 0.19, 0.155, 0.057, 0.01, 0x451526, Math.PI / 2);
+    t(-0.025, 0.218, 0.161, 0.014, 0.01, glow, Math.PI / 2);
+  } else if (w === claw) {
     block(0, 0, 0, 0.24, 0.12, 0.22, 0x213529);
     for (let i = -1; i <= 1; i++) {
       block(i * 0.083, 0.018, -0.18, 0.06, 0.07, 0.32, 0x40753a, 0.23);
@@ -250,28 +312,70 @@ export function showcase(canvas, id) {
     dispose(scene, renderer);
   };
 }
-function field(scene, game) {
-  const { box: b, tube: t, build } = model(),
+export function field(scene, game) {
+  const shape = model(),
+    { box: b, tube: t, build } = shape,
     map = game.opts.map;
   const [sky, wall, base, accent, other] = [
     [0xadd7ef, 0x718797, 0x86969d, 0x286081, 0xa34b30],
     [0xffcb92, 0xaa7958, 0xc49466, 0x853c29, 0x4f6772],
     [0x83c5c3, 0x617678, 0x576568, 0x20615e, 0x445060],
+    [0xb6e1ff, 0x436e90, 0xc5d9e8],
+    [0x853579, 0x413763, 0x282944],
   ][map];
   const gradient = document.createElement("canvas");
   gradient.width = 2;
   gradient.height = 512;
   const ctx = gradient.getContext("2d");
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0, ["#397baa", "#a7563c", "#1b4556"][map]);
+  grad.addColorStop(
+    0,
+    ["#397baa", "#a7563c", "#1b4556", "#15589f", "#100f34"][map],
+  );
   grad.addColorStop(0.55, new T.Color(sky).getStyle());
+  if (map === 4) grad.addColorStop(0.72, "#270f38");
   grad.addColorStop(1, "#ffffff");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 2, 512);
   scene.background = new T.CanvasTexture(gradient);
   scene.background.colorSpace = T.SRGBColorSpace;
-  scene.fog = new T.Fog(sky, 13, 61);
-  b(0, -0.15, 0, 37, 0.3, 37, base);
+  scene.fog = new T.Fog(
+    map === 4 ? 0x341c54 : sky,
+    18,
+    map === 3 ? 88 : map === 4 ? 78 : 65,
+  );
+  const size = game.radius * 2 + 1;
+  b(0, -0.15, 0, size, 0.3, size, base);
+  const sign = (text, x, y, z, angle, w, h) => {
+    const el = document.createElement("canvas");
+    el.width = 512;
+    el.height = 160;
+    const ctx = el.getContext("2d");
+    ctx.fillStyle = "#172e3c";
+    ctx.fillRect(0, 0, 512, 160);
+    ctx.fillStyle = map === 4 ? "#27e9ff" : "#ffc234";
+    ctx.fillRect(0, 0, 16, 160);
+    ctx.fillStyle = "white";
+    ctx.font = "italic 900 105px Arial";
+    ctx.textAlign = "center";
+    ctx.fillText(text, 260, 118, 461);
+    const tex = new T.CanvasTexture(el);
+    tex.colorSpace = T.SRGBColorSpace;
+    const label = new T.Mesh(
+      new T.PlaneGeometry(w, h),
+      new T.MeshBasicMaterial({ map: tex }),
+    );
+    label.position.set(x, y, z);
+    label.rotation.y = angle;
+    scene.add(label);
+  };
+  if (map >= 3) {
+    const animate = landmarks(scene, game, shape, model, sign);
+    const surface = build();
+    surface.castShadow = surface.receiveShadow = true;
+    scene.add(surface);
+    return animate;
+  }
   // Painted lanes and worn paving.
   for (let s of [-1, 1]) {
     b(s * 1.24, 0.009, 0, 0.065, 0.006, 36, gold);
@@ -326,34 +430,115 @@ function field(scene, game) {
       }
     }
   }
-  const sign = (text, x, y, z, angle, w, h) => {
-    const el = document.createElement("canvas");
-    el.width = 512;
-    el.height = 160;
-    const ctx = el.getContext("2d");
-    ctx.fillStyle = "#172e3c";
-    ctx.fillRect(0, 0, 512, 160);
-    ctx.fillStyle = "#ffc234";
-    ctx.fillRect(0, 0, 16, 160);
-    ctx.fillStyle = "white";
-    ctx.font = "italic 900 105px Arial";
-    ctx.textAlign = "center";
-    ctx.fillText(text, 260, 118);
-    const tex = new T.CanvasTexture(el);
-    tex.colorSpace = T.SRGBColorSpace;
-    const label = new T.Mesh(
-      new T.PlaneGeometry(w, h),
-      new T.MeshBasicMaterial({ map: tex }),
+  // Distinct skylines and overhead structures stay clear of the playable lanes.
+  for (const s of [-1, 1]) {
+    if (map === 0) {
+      for (let k = -3; k <= 3; k++) {
+        const x = k * 5.4;
+        const h = 4.6 + Math.cos(k * 9 + s) * 1.9;
+        b(x, (h - 1.22) / 2, 20 * s, 5.24, h - 1.22, 2.54, steel);
+        b(x, h, 20 * s, 5.2, 2.4, 2.5, k % 2 ? accent : other);
+        for (const f of [-1, 1])
+          b(x + f * 2.42, h, 20 * s, 0.14, 2.5, 2.57, dark);
+      }
+      sign(
+        "DOCK " + (s === 1 ? "02" : "01"),
+        s * 17.83,
+        2,
+        0,
+        (-s * Math.PI) / 2,
+        5,
+        1.7,
+      );
+    } else if (map === 1) {
+      for (let j = -1; j <= 1; j++) {
+        t(
+          0,
+          6 + j * 0.58,
+          9 * s,
+          0.26,
+          41,
+          j === 0 ? gold : accent,
+          0,
+          Math.PI / 2,
+        );
+        for (let i = -18; i <= 18; i += 4.5)
+          t(i, 6 + j * 0.58, 9 * s, 0.31, 0.15, dark, 0, Math.PI / 2);
+      }
+      for (const side of [-1, 1]) {
+        b(side * 18, 4, 9 * s, 0.44, 8, 0.77, steel);
+        t(side * 6, 7, 22 * s, 1.2, 14, accent);
+        for (let h = 9; h <= 14; h += 2)
+          t(side * 6, h, 22 * s, 1.23, 0.72, 0xe0cca0);
+      }
+      sign(
+        "HEAT " + (s === 1 ? "B" : "A"),
+        0,
+        6,
+        9 * s - s * 0.36,
+        s === 1 ? Math.PI : 0,
+        3.8,
+        1.32,
+      );
+    } else {
+      b(0, 8.25, s * 4, 38, 0.65, 0.85, dark);
+      b(0, 7.88, s * 4, 37, 0.13, 0.37, 0x6afffc);
+      for (const x of [-17.96, 17.96]) {
+        b(x, 6, s * 4, 0.46, 4.8, 0.72, dark);
+        b(x, 6, s * 4, 0.48, 2.7, 0.4, 0x7bfff8);
+      }
+    }
+  }
+  if (map === 2) {
+    for (let i = 0; i < 3; i++) {
+      const ring = new T.Mesh(
+        new T.TorusGeometry(2.9 + i * 0.62, 0.092, 8, 48),
+        new T.MeshBasicMaterial({ color: i % 2 ? 0x5eff8f : 0x76ffff }),
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 5.4 + i * 0.6;
+      scene.add(ring);
+    }
+    t(0, 7.4, 0, 3.4, 1.5, dark);
+    t(0, 6.58, 0, 2.6, 0.24, 0x45edce);
+    const core = new T.Mesh(
+      new T.OctahedronGeometry(1.38),
+      new T.MeshBasicMaterial({ color: 0x87fff4, wireframe: true }),
     );
-    label.position.set(x, y, z);
-    label.rotation.y = angle;
-    scene.add(label);
-  };
+    core.position.y = 5.18;
+    scene.add(core);
+  }
   sign("A   //  01", 0, 2, -17.81, 0, 5, 1.65);
   sign("B   //  02", 0, 2, 17.81, Math.PI, 5, 1.65);
   game.boxes.forEach(({ x, z, w, d }, i) => {
     const c = i % 4 < 2 ? accent : other,
       h = 3.05;
+    if (map === 2) {
+      b(x, h / 2, z, w, h, d, 0xd2e4ec);
+      b(x, h * 0.5, z, w + 0.04, 1.4, d + 0.04, c);
+      b(x, 0.3, z, w + 0.08, 0.6, d + 0.08, dark);
+      b(x, h - 0.2, z, w + 0.09, 0.36, d + 0.09, steel);
+      for (const s of [-1, 1]) {
+        b(x + s * (w / 2 - 0.27), h / 2, z, 0.18, h, d + 0.1, 0x5de9ce);
+        b(x, h * 0.72, z + (s * d) / 2, w, 0.07, 0.09, 0x44fff7);
+        sign(
+          "LAB " + (i + 1),
+          x,
+          h * 0.5,
+          z + s * (d / 2 + 0.05),
+          s === 1 ? 0 : Math.PI,
+          Math.min(w * 0.64, 2.3),
+          0.67,
+        );
+      }
+      return;
+    }
+    if (map === 1) {
+      const cap = Math.min(w, d) * 0.37;
+      t(x, h + 0.38, z, cap, 0.88, steel);
+      t(x, h + 0.7, z, cap + 0.03, 0.14, gold);
+      t(x, h + 0.94, z, cap * 0.82, 0.27, dark);
+    }
     b(x, h / 2, z, w, h, d, c);
     for (const s of [-1, 1]) {
       for (let j = 0.2; j < w; j += 0.32)
@@ -717,7 +902,7 @@ export function arena(canvas, game) {
     });
     sun.shadow.normalBias = 0.04;
   }
-  field(scene, game);
+  const weather = field(scene, game);
   const arms = new T.Scene(),
     eye = new T.PerspectiveCamera(65, 1, 0.01, 6);
   const guns = new Map();
@@ -752,8 +937,19 @@ export function arena(canvas, game) {
     camera.position.set(p.x, p.dead ? 0.65 : 1.58 + game.jump, p.z);
     camera.rotation.set(game.pitch, -p.yaw, 0, "YXZ");
     camera.fov =
-      p.rush > t ? 81 : game.aim ? (game.gun.id === 1 ? 29 : 52) : 72;
+      p.rush > t
+        ? 81
+        : game.zoom > 1
+          ? T.MathUtils.radToDeg(
+              2 * Math.atan(Math.tan(Math.PI / 5) / game.zoom),
+            )
+          : game.aim
+            ? game.gun.id === 1
+              ? 29
+              : 52
+            : 72;
     camera.updateProjectionMatrix();
+    weather?.(t);
     fx(game.all, t);
     crates.forEach((mesh, i) => {
       mesh.visible = game.drops[i].ready <= t;
@@ -829,7 +1025,7 @@ export function arena(canvas, game) {
     }
     renderer.clear();
     renderer.render(scene, camera);
-    if (p.dead || (game.aim && game.gun.id === 1)) return;
+    if (p.dead || game.scoped) return;
     const w = game.gun;
     if (!guns.has(w.id)) {
       const model = weapon(w);
@@ -859,21 +1055,23 @@ export function arena(canvas, game) {
     } else if (w.cap) {
       gun.position.set(
         (game.aim ? 0.13 : 0.245) * offset + sway,
-        -0.295 - load * 0.13 + sway,
-        -0.57 + kick * 0.045,
+        (w === barrett ? -0.355 : -0.295) - load * 0.13 + sway,
+        w === barrett ? -0.72 + kick * 0.11 : -0.57 + kick * 0.045,
       );
       gun.rotation.set(
-        0.085 + kick * 0.049 + load * 0.6,
+        0.085 + kick * (w === barrett ? 0.104 : 0.049) + load * 0.6,
         game.aim ? 0.07 : 0.14,
         -0.07 - load * 0.74,
       );
       flash.visible = kick > 0.57;
+      flash.material.color.set(w === barrett ? 0xff6848 : 0xffd355);
+      flash.scale.setScalar(w === barrett ? 2 : 1);
       flash.position.copy(
         gun.localToWorld(
           new T.Vector3(
             0,
             0.015,
-            -[0.91, 1.07, 0.68, 0.5, 0.59, 0, 0, 0, 0.81, 0.6][w.id],
+            -[0.91, 1.07, 0.68, 0.5, 0.59, 0, 0, 0, 0.81, 0.6, 0, 1.48][w.id],
           ),
         ),
       );

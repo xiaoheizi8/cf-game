@@ -1,13 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Infection } from "../server/infection.js";
-import { fillRoster, spawns } from "../server/director.js";
+import { fillRoster, spawnPoints } from "../server/director.js";
+import { fields } from "../src/maps.js";
 import { Match, initial, free, layout } from "../src/game.js";
 import { heavyStats } from "../src/rules.js";
 test("all 32 starting positions clear on every map", () => {
-  assert.equal(new Set(spawns.map((p) => p.x + "," + p.z)).size, 32);
-  for (const map of [0, 1, 2])
-    for (const p of spawns) assert.ok(free(p, layout(map)));
+  for (const [map, { radius }] of fields.entries()) {
+    const spawns = spawnPoints(radius);
+    assert.equal(new Set(spawns.map((p) => p.x + "," + p.z)).size, 32);
+    for (const p of spawns) assert.ok(free(p, layout(map), radius));
+  }
 });
 for (const size of [16, 32])
   test("full lobby, no infected until exactly 20s, size " + size, () => {
@@ -25,7 +28,7 @@ for (const size of [16, 32])
     assert.ok(
       m.units.every((a) => a.hp === 100 && !a.team && !a.armor && !a.k),
     );
-    assert.ok(m.units.slice(1).some((p) => p.z !== spawns[p.id].z));
+    assert.ok(m.units.slice(1).some((p) => p.z !== m.spawns[p.id].z));
     assert.equal(m.snapshot(0).time, 100.02);
     m.step(0.02);
     assert.equal(m.units.filter((p) => p.carrier).length, size / 8);

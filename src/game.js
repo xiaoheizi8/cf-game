@@ -1,3 +1,4 @@
+import { fields, layout, newDrops } from "./maps.js";
 import { PREP, pace, heavyStats, defaults } from "./rules.js";
 import { activate, cast, edge, strike, vitals, recordKill } from "./combat.js";
 export const modes = [
@@ -23,11 +24,11 @@ export const modes = [
     desc: "全员以人类身份入场。20 秒后随机出现母体，幸存者坚持 100 秒获胜。",
   },
 ];
-export const maps = ["雾港码头", "赤沙工厂", "零号实验场"];
+export { maps, layout, newDrops } from "./maps.js";
 export const levels = ["休闲", "标准", "挑战"];
 export const slots = ["主武器", "副武器", "近战"];
 export const claw = {
-  id: 11,
+  id: -1,
   name: "裂变爪",
   code: "Ω",
   slot: 2,
@@ -41,18 +42,13 @@ export const effects = {
   8: "电弧可跳向附近两名敌人，造成一半伤害。",
   9: "命中后使敌人减速 35%，持续 1.5 秒。",
   10: "一次挥击可命中前方范围内的多个敌人。",
+  11: "两档变倍，裂变脉冲可贯穿两名敌人，第二个目标承受 60% 伤害。",
 };
 export const supplies = [
   { name: "医疗", color: "#52edac", effect: "恢复 50 生命" },
   { name: "超载", color: "#ffc33d", effect: "伤害提升 50% · 10 秒" },
   { name: "能源", color: "#53ceff", effect: "弹药补满且不消耗 · 12 秒" },
 ];
-export const newDrops = () =>
-  [
-    [-5, 12],
-    [0, 0],
-    [5, -12],
-  ].map(([x, z], type) => ({ x, z, type, ready: 0 }));
 export const gear = [
   ["疾风", "VX-7", "突击步枪", 0, 34, 0.11, 30, 1.6, 0xffae2b],
   ["极光", "AR-09", "脉冲狙击枪", 0, 115, 1.05, 6, 2.1, 0x48d4ff],
@@ -65,12 +61,14 @@ export const gear = [
   ["雷涌", "L-88", "电弧发射器", 0, 39, 0.21, 22, 1.75, 0xb999ff],
   ["凝霜", "S-04", "冰晶手炮", 1, 30, 0.24, 16, 1.2, 0x52fafa],
   ["星环", "R-5", "回旋刃", 2, 76, 0.53, 0, 0, 0xfa5c9a, 3],
+  ["巴雷特", "B-90", "赤曜重狙", 0, 185, 1.48, 5, 2.65, 0xff4d35],
 ].map(
   (
     [name, code, type, slot, damage, delay, cap, load, color, range = 80],
     id,
   ) => ({ name, code, type, slot, damage, delay, cap, load, color, range, id }),
 );
+export const barrett = gear[11];
 export const initial = {
   name: "孤狼",
   mode: 0,
@@ -87,38 +85,10 @@ export const initial = {
   xp: 0,
   quality: 1,
 };
-const plans = [
-  [
-    [-11, 9, 8, 3],
-    [6, 10, 4, 3],
-    [-3, 5, 3, 4],
-    [12, 0, 3, 7],
-    [-6, 0, 4, 2],
-  ],
-  [
-    [-8, 11, 3, 5],
-    [10, 10, 5, 3],
-    [-1, 7, 5, 2],
-    [-9, 2, 6, 3],
-    [4, 1, 2, 6],
-  ],
-  [
-    [-10, 10, 5, 5],
-    [10, 10, 5, 5],
-    [0, 8, 3, 3],
-    [-9, 0, 3, 4],
-    [-3, 2, 3, 2],
-  ],
-];
-export const layout = (i) =>
-  plans[i].flatMap(([x, z, w, d]) => [
-    { x, z, w, d },
-    { x: -x, z: -z, w, d },
-  ]);
 export const clamp = (x, a, b) => Math.max(a, Math.min(x, b));
 export const dist = (a, b) => Math.hypot(b.x - a.x, b.z - a.z);
-export const free = (a, boxes) =>
-  Math.max(Math.abs(a.x), Math.abs(a.z)) < 17.55 &&
+export const free = (a, boxes, radius = 18) =>
+  Math.max(Math.abs(a.x), Math.abs(a.z)) < radius - 0.45 &&
   !boxes.some(
     (b) =>
       Math.abs(a.x - b.x) < b.w / 2 + 0.43 &&
@@ -136,7 +106,7 @@ export function clear(a, b, boxes, pad = 0) {
   });
 }
 // Shortest routes around cover, shared by all bots in this match.
-function graph(boxes) {
+function graph(boxes, radius) {
   const points = boxes
     .flatMap((o) =>
       [-1, 1].flatMap((i) =>
@@ -146,7 +116,7 @@ function graph(boxes) {
         })),
       ),
     )
-    .filter((p) => free(p, boxes));
+    .filter((p) => free(p, boxes, radius));
   const routes = points.map((a) =>
     points.map((b) => (clear(a, b, boxes, 0.44) ? dist(a, b) : Infinity)),
   );
@@ -189,7 +159,9 @@ export class Match {
     this.opts = opts;
     this.emit = emit;
     this.boxes = layout(opts.map);
-    this.guide = opts.navigation || graph(this.boxes);
+    this.radius = fields[opts.map].radius;
+    this.starts = starts.map((pair) => pair.map((n) => (n * this.radius) / 18));
+    this.guide = opts.navigation || graph(this.boxes, this.radius);
     this.bio = opts.mode === 2;
     this.ffa = opts.mode === 1;
     this.wave = 0;
@@ -212,7 +184,7 @@ export class Match {
     this.kit = this.packs[this.pack].map((id) => gear[id]);
     this.charge = 0;
     this.packUntil = opts.online ? PREP : 8;
-    this.drops = newDrops();
+    this.drops = newDrops(opts.map);
     this.me = this.add(0);
     if (opts.online) return;
     if (this.bio) this.nextWave();
@@ -232,11 +204,11 @@ export class Match {
     return unit;
   }
   spawn(a, first) {
-    let [x, z] = starts[a.id % 8];
+    let [x, z] = this.starts[a.id % 8];
     if (this.bio && a.id) {
-      x = -15 + ((a.id * 7) % 31);
-      z = a.id % 2 ? -16 : -6;
-      if (!free({ x, z }, this.boxes)) z = -16;
+      x = ((-15 + ((a.id * 7) % 31)) * this.radius) / 18;
+      z = a.id % 2 ? 2 - this.radius : -6;
+      if (!free({ x, z }, this.boxes, this.radius)) z = 2 - this.radius;
     } else if (!first) {
       const foes = this.all.filter((b) => b.team !== a.team && !b.dead);
       const safety = ([x, z]) =>
@@ -246,7 +218,7 @@ export class Match {
           ),
         ) +
         Math.random() * 3;
-      const spots = starts
+      const spots = this.starts
         .map((p) => ({ p, v: safety(p) }))
         .sort((a, b) => b.v - a.v);
       [x, z] = spots[0].p;
@@ -354,6 +326,19 @@ export class Match {
     this.emit("wind");
     return true;
   }
+  get scoped() {
+    return (
+      this.aim &&
+      !this.me.dead &&
+      (this.gun === barrett || this.gun === gear[1])
+    );
+  }
+  get zoom() {
+    return this.scoped && this.gun === barrett ? (this.deepZoom ? 4 : 2) : 1;
+  }
+  toggleZoom() {
+    if (this.scoped && this.gun === barrett) this.deepZoom = !this.deepZoom;
+  }
   get gun() {
     if (this.me.hunter) return edge;
     return this.opts.online && this.me.team ? claw : this.kit[this.slot];
@@ -407,8 +392,8 @@ export class Match {
     }
   }
   move(a, x, z) {
-    if (free({ x: a.x + x, z: a.z }, this.boxes)) a.x += x;
-    if (free({ x: a.x, z: a.z + z }, this.boxes)) a.z += z;
+    if (free({ x: a.x + x, z: a.z }, this.boxes, this.radius)) a.x += x;
+    if (free({ x: a.x, z: a.z + z }, this.boxes, this.radius)) a.z += z;
   }
   hurt(a, b, n, critical = false) {
     if (b.shield > 0 || this.done || b.dead) return;
@@ -478,7 +463,8 @@ export class Match {
     }
     p.shield = 0;
     if (p.hunter) p.slash = this.clock + 0.28;
-    this.emit(w.cap ? "shot" : "slice");
+    this.emit(w === barrett ? "nova" : w.cap ? "shot" : "slice");
+    const line = [];
     let target,
       near = w.range + (heavy ? 0.32 : 0),
       head = false;
@@ -503,6 +489,10 @@ export class Match {
           : side > d * 0.8
       )
         continue;
+      if (w === barrett) {
+        line.push({ unit: b, d, critical: y > 1.68 });
+        continue;
+      }
       if (w.id === 10 || w === edge) {
         this.hurt(p, b, Math.round(hit * (p.power > this.clock ? 1.5 : 1)));
         continue;
@@ -510,6 +500,17 @@ export class Match {
       target = b;
       near = d;
       head = y > 1.68 && !!w.cap;
+    }
+    if (line.length) {
+      // Only unobstructed hits qualify. Resolve the nearest two in depth order.
+      const hits = line.sort((a, b) => a.d - b.d).slice(0, 2);
+      if (hits.length === 2) this.emit("pierce");
+      for (const [i, { unit, critical }] of hits.entries()) {
+        const n = Math.round(
+          hit * (i ? 0.6 : 1) * (p.power > this.clock ? 1.5 : 1),
+        );
+        this.hurt(p, unit, n * (critical ? 2 : 1), critical);
+      }
     }
     if (target) {
       const damage = Math.round(hit * (p.power > this.clock ? 1.5 : 1));

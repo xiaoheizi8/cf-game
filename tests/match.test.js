@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Match, initial, dist, clear, gear } from "../src/game.js";
+import { Match, initial, maps, dist, clear, gear } from "../src/game.js";
 
 test("cover stops attacks and movement", () => {
   const m = new Match(initial);
@@ -78,7 +78,7 @@ test("survival requires three waves with refills", () => {
   assert.equal(m.done.win, true);
   assert.equal(m.done.k, 21);
 });
-for (let map = 0; map < 3; map++)
+for (let map = 0; map < maps.length; map++)
   test("infection navigation on map " + map, () => {
     const m = new Match({ ...initial, mode: 2, map });
     for (let i = 0; i < 1600 && !m.done; i++) m.step(0.02);

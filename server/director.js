@@ -3,11 +3,13 @@ import { pace } from "../src/rules.js";
 import { unlock } from "../src/combat.js";
 
 // 8 positions per side. Opposite sides alternate so the first seats are separated.
-export const spawns = Array.from({ length: 32 }, (_, id) => {
-  const lane = [0, -8, 8, -4, 4, -12, 12, 15][Math.floor(id / 4)];
-  const edge = id % 2 ? -16.5 : 16.5;
-  return id % 4 < 2 ? { x: lane, z: edge } : { x: edge, z: -lane };
-});
+export const spawnPoints = (radius) =>
+  Array.from({ length: 32 }, (_, id) => {
+    const lane = [0, -8, 8, -4, 4, -12, 12, 15][Math.floor(id / 4)];
+    const edge = (radius - 1.5) * (id % 2 ? -1 : 1);
+    const pos = (lane * radius) / 18;
+    return id % 4 < 2 ? { x: pos, z: edge } : { x: edge, z: -pos };
+  });
 export function fillRoster(roster, size, tempo = 1) {
   const kits = [
     [0, 3, 5],
@@ -60,7 +62,8 @@ export function direct(c, match, dt) {
     if (target !== brain.foe) brain.shot = t + 0.14 + Math.random() * 0.27;
     brain.foe = target;
     if (t > brain.roam || !brain.goal || dist(p, brain.goal) < 1.6) {
-      brain.goal = spawns[Math.floor(Math.random() * spawns.length)];
+      brain.goal =
+        match.spawns[Math.floor(Math.random() * match.spawns.length)];
       brain.roam = t + (2 + Math.random() * 3) / rate;
     }
     if (!(brain.weave > t)) {

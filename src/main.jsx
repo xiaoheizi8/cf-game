@@ -33,11 +33,13 @@ import {
 } from "lucide-react";
 import { Online } from "./Online";
 import { gear, slots, maps, modes, levels, initial, effects } from "./game";
-import Battle, { tone } from "./Battle";
+import { fields, layout, newDrops } from "./maps";
+import Battle, { tone, Radar } from "./Battle";
 import { showcase } from "./view";
 import "./style.css";
 import "./game.css";
 import "./combat.css";
+import "./atlas.css";
 const storage = "riftline.v1";
 function read() {
   try {
@@ -208,6 +210,52 @@ function Records({ data }) {
     </main>
   );
 }
+function Atlas({ map, set }) {
+  const field = fields[map],
+    size = field.radius * 2;
+  return (
+    <div className="atlas">
+      <div className="mapChoices">
+        {maps.map((name, i) => (
+          <button
+            key={name}
+            onClick={() => set({ map: i })}
+            aria-pressed={map === i}
+          >
+            <img src={"./map" + i + ".webp"} alt="" />
+            <span>{name}</span>
+            {map === i && <Check size={17} />}
+          </button>
+        ))}
+      </div>
+      <div
+        className="mapPhoto"
+        style={{
+          backgroundImage:
+            "url(./" + (map < 3 ? "arena" : "map") + map + ".webp)",
+        }}
+      >
+        <div className="survey">
+          <Radar
+            game={{
+              radius: field.radius,
+              boxes: layout(map),
+              drops: newDrops(map),
+              clock: 0,
+            }}
+          />
+        </div>
+        <div className="mapLegend">
+          <em>
+            {field.code}　/　{size} × {size} M
+          </em>
+          <strong>{field.name}</strong>
+          <span>{field.route}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
 function Popup({ type, close, data, set }) {
   const [name, edit] = useState(data.name);
   const choices = (title, key, values) => (
@@ -231,7 +279,11 @@ function Popup({ type, close, data, set }) {
       className="overlay"
       onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
-      <section className="dialog" role="dialog" aria-label={type}>
+      <section
+        className={type === "对战配置" ? "dialog atlasDialog" : "dialog"}
+        role="dialog"
+        aria-label={type}
+      >
         <button className="close" title="关闭" onClick={close}>
           <X />
         </button>
@@ -240,18 +292,7 @@ function Popup({ type, close, data, set }) {
           <Guide />
         ) : type === "对战配置" ? (
           <>
-            <div className="choices">
-              {maps.map((s, i) => (
-                <button
-                  className={data.map === i ? "active" : ""}
-                  key={s}
-                  style={{ backgroundImage: "url(./map" + i + ".webp)" }}
-                  onClick={() => set({ map: i })}
-                >
-                  <b>{s}</b>
-                </button>
-              ))}
-            </div>
+            <Atlas map={data.map} set={set} />
             {choices("人机难度", "level", levels)}
             {choices("移动频率", "tempo", tempos)}
           </>
@@ -264,7 +305,8 @@ function Popup({ type, close, data, set }) {
               生化模式按 E 释放技能，按 F 变身，手机点击对应按钮。单人击杀 6
               个感染者后可变身。猎手双弧能同时击中多个目标，星潮可震退周围的感染者。
               <br />
-              B 切换背包，近战时右键或 V 使用重刀。
+              B 切换背包，近战时右键或 V 使用重刀。巴雷特开镜时按 Z 或滚轮切换
+              2× / 4×，手机点倍率键。
               <br />
               WASD 移动　Shift 冲刺　空格 跳跃　R 换弹
               <br />1 / 2 / 3 切换武器　Tab 查看战绩　Esc 或 P 暂停

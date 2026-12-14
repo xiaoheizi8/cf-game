@@ -1,5 +1,6 @@
+import { fields } from "../src/maps.js";
 import { PREP, END, mothers } from "../src/rules.js";
-import { direct, spawns } from "./director.js";
+import { direct, spawnPoints } from "./director.js";
 import { strike, recordKill } from "../src/combat.js";
 import { Match, initial, newDrops, gear, clamp } from "../src/game.js";
 const number = (x, max) => (Number.isFinite(x) ? clamp(x, -max, max) : 0);
@@ -12,7 +13,8 @@ export class Infection {
     this.random = random;
     this.clock = 0;
     this.map = map;
-    this.drops = newDrops();
+    this.drops = newDrops(map);
+    this.spawns = spawnPoints(fields[map].radius);
     this.feed = [];
     this.players = new Map();
     let navigation;
@@ -26,7 +28,7 @@ export class Infection {
         },
       );
       navigation = sim.guide;
-      Object.assign(sim.me, spawns[id], { id, bot: !!profile.bot });
+      Object.assign(sim.me, this.spawns[id], { id, bot: !!profile.bot });
       sim.me.yaw = Math.atan2(-sim.me.x, sim.me.z);
       sim.hurt = (a, b, n, critical) => this.damage(a, b, n, critical);
       sim.drops = this.drops;
@@ -159,7 +161,7 @@ export class Infection {
         c.heavy = c.skill = c.transform = c.tap = false;
         p.dead = Math.max(0, p.dead - dt);
         if (!p.dead) {
-          const spots = spawns.map((s) => [s.x, s.z]);
+          const spots = this.spawns.map((s) => [s.x, s.z]);
           const safe = ([x, z]) =>
             Math.min(
               ...this.units

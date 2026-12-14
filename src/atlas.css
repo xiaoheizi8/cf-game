@@ -1,0 +1,241 @@
+.atlasDialog {
+  width: min(94%, 830px);
+  --row: clamp(45px, 8vh, 69px);
+}
+.atlasDialog h2 {
+  margin-bottom: 18px;
+}
+.atlas {
+  display: grid;
+  grid-template-columns: minmax(180px, 28%) 1fr;
+  gap: 16px;
+}
+.mapChoices {
+  display: grid;
+  gap: 6px;
+}
+.mapChoices button {
+  display: flex;
+  justify-content: flex-start;
+  height: var(--row);
+  background: #0b1b2b;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  font-weight: 700;
+  font-size: 15px;
+  gap: 10px;
+}
+.mapChoices button[aria-pressed="true"] {
+  border-color: var(--y);
+  background: #ffc33d18;
+  color: var(--y);
+}
+.mapChoices img {
+  height: 100%;
+  width: 35%;
+  object-fit: cover;
+}
+.mapChoices svg {
+  margin-left: auto;
+  margin-right: 8px;
+}
+.mapPhoto {
+  position: relative;
+  isolation: isolate;
+  background-size: cover;
+  background-position: center;
+  overflow: hidden;
+}
+.mapPhoto:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(0deg, #030a13f5 0%, transparent 50%);
+}
+.mapLegend {
+  position: absolute;
+  bottom: 6%;
+  left: 5%;
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  text-shadow: 0 2px 5px #000;
+}
+.mapLegend em {
+  font:
+    bold 12px Consolas,
+    monospace;
+  color: var(--y);
+  letter-spacing: 0.1em;
+}
+.mapLegend strong {
+  font-style: italic;
+  font-size: 30px;
+}
+.survey {
+  position: absolute;
+  top: 5%;
+  right: 3.5%;
+  width: 26%;
+  background: #0b1b2bba;
+  box-shadow: 0 1px 10px #0004;
+}
+.survey .radar {
+  display: block;
+  width: 100%;
+}
+.atlasDialog .option {
+  display: inline-flex;
+  width: 50%;
+  padding-right: 2%;
+  font-size: 14px;
+}
+.atlasDialog .option button {
+  padding: 9px clamp(8px, 1.5vw, 18px);
+}
+.arsenal .items button {
+  margin-top: clamp(4px, 1.1vh, 10px);
+  padding: clamp(6px, 1.35vh, 14px);
+}
+@media (max-width: 760px) {
+  .atlasDialog {
+    padding: 18px;
+  }
+  .atlasDialog .option {
+    display: flex;
+    width: 100%;
+    padding: 0;
+    margin-top: 12px;
+  }
+}
+@media (max-width: 600px) and (orientation: portrait) {
+  .atlas {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 10px;
+  }
+  .mapPhoto {
+    height: clamp(158px, 28vh, 270px);
+  }
+  .mapLegend strong {
+    font-size: 23px;
+  }
+  .mapLegend span {
+    font-size: 12px;
+  }
+  .mapChoices {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+  }
+  .mapChoices img {
+    display: none;
+  }
+  .mapChoices button {
+    font-size: 13px;
+    justify-content: center;
+    height: 39px;
+    gap: 1px;
+  }
+  .mapChoices svg {
+    margin: 0;
+    width: 14px;
+  }
+  .arsenal .items button {
+    padding: 7px 0;
+    font-size: 13px;
+  }
+  .arsenal .items button em {
+    font-size: 11px;
+  }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  .atlasDialog {
+    --row: 9vh;
+    padding: 10px 18px;
+  }
+  .atlasDialog h2 {
+    font-size: 18px;
+    margin: 0 0 8px;
+  }
+  .atlasDialog .close {
+    top: 5px;
+    right: 10px;
+  }
+  .atlasDialog .option {
+    display: inline-flex;
+    width: 50%;
+    font-size: 12px;
+    padding-right: 2%;
+    margin-top: 10px;
+  }
+  .atlasDialog .option button {
+    font-size: 12px;
+    padding: 6px 10px;
+  }
+  .mapChoices button {
+    font-size: 13px;
+  }
+  .mapLegend {
+    gap: 1px;
+    font-size: 12px;
+  }
+  .mapLegend strong {
+    font-size: 22px;
+  }
+  .survey {
+    width: min(26%, 28vh);
+  }
+  .atlasDialog .finish {
+    padding: 8px;
+    margin-top: 10px;
+    font-size: 14px;
+  }
+  .arsenal .items button {
+    padding: 2px 6px;
+    margin-top: 3px;
+  }
+}
+.scope {
+  --glint: #94e0ff;
+}
+.scope.solar {
+  --glint: #ff714d;
+}
+.scope svg {
+  stroke: #0a1521;
+  fill: none;
+  display: block;
+  width: 100%;
+  filter: drop-shadow(0 0 1px #fffb);
+}
+.scope .scopePower {
+  stroke: var(--glint);
+}
+.scope span {
+  position: absolute;
+  bottom: 16%;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  background: #081321d9;
+  color: #fff;
+  border-left: 3px solid var(--glint);
+  font:
+    bold clamp(11px, 1.75vmin, 17px) Consolas,
+    monospace;
+  padding: 5px 12px;
+}
+.touch .zoomToggle {
+  border-color: #ff9a43;
+  color: #ffd5ab;
+  font-weight: bold;
+}
+.doublePulse {
+  left: 50%;
+  top: 39%;
+  transform: translateX(-50%);
+  color: #ffbf70;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+}

@@ -285,8 +285,7 @@ footer {
 .modes {
   gap: 1vw;
 }
-.modes button,
-.choices button {
+.modes button {
   position: relative;
   height: var(--height);
   width: 16.4vw;
@@ -296,27 +295,23 @@ footer {
   overflow: hidden;
   isolation: isolate;
 }
-.modes button:before,
-.choices button:before {
+.modes button:before {
   position: absolute;
   content: "";
   inset: 0;
   z-index: -1;
   background: linear-gradient(0deg, #030914f5, transparent 78%);
 }
-.modes button[aria-pressed="true"],
-.choices .active {
+.modes button[aria-pressed="true"] {
   border-color: var(--y);
   box-shadow: inset 0 0 0 2px var(--y);
   color: var(--y);
 }
-.modes button:hover,
-.choices button:hover {
+.modes button:hover {
   filter: brightness(1.15);
   border-color: var(--y);
 }
-.modes button span,
-.choices b {
+.modes button span {
   position: absolute;
   bottom: 11%;
   left: 8%;
@@ -553,8 +548,7 @@ h2 {
   padding: 5px;
 }
 .actions,
-.option,
-.choices {
+.option {
   justify-content: space-between;
   gap: 12px;
   margin-top: 22px;
@@ -576,16 +570,6 @@ h2 {
   accent-color: var(--y);
   width: 50%;
   user-select: text;
-}
-.choices {
-  display: flex;
-}
-.choices button {
-  width: 33%;
-  height: 110px;
-}
-.choices b {
-  font-size: 15px;
 }
 .toast {
   position: absolute;

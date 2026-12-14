@@ -3,7 +3,15 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { WebSocket } from "ws";
-import { initial, Match, claw, clear, layout, newDrops } from "../src/game.js";
+import {
+  initial,
+  Match,
+  claw,
+  maps,
+  clear,
+  layout,
+  newDrops,
+} from "../src/game.js";
 import { Infection } from "../server/infection.js";
 import { attachRooms } from "../server/rooms.js";
 
@@ -17,8 +25,8 @@ function advance(m, seconds) {
   for (let i = 0; i < seconds * 50; i++) m.step(0.02);
 }
 test("all drop locations are accessible on each map", () => {
-  for (let map = 0; map < 3; map++)
-    for (const d of newDrops()) assert.ok(clear(d, d, layout(map), 0.48));
+  for (let map = 0; map < maps.length; map++)
+    for (const d of newDrops(map)) assert.ok(clear(d, d, layout(map), 0.48));
 });
 test("healing, timed power and energy, and shared cooldown", () => {
   const m = match(3),
