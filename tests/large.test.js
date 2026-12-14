@@ -36,10 +36,7 @@ for (const size of [16, 32])
     assert.ok(
       m.units
         .filter((a) => a.team)
-        .every(
-          (p) =>
-            p.hp === (size === 16 ? 1200 : 1600) + (p.trinket === 1 ? 120 : 0),
-        ),
+        .every((p) => p.hp === 5000 + (p.trinket === 1 ? 1000 : 0)),
     );
     m.input(0, { pack: 1 });
     assert.equal(m.snapshot(0).pack, 2);

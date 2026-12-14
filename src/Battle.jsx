@@ -1,3 +1,6 @@
+import { disabled } from "./world.js";
+import { controlStyle } from "./Controls";
+import { soundscape } from "./sound";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Pause,
@@ -21,6 +24,7 @@ export function tone(name, enabled = true) {
   ctx ??= new AudioContext();
   if (ctx.state === "suspended") ctx.resume().catch(() => {});
   const [hz, dur, vol] = {
+    glass: [2180, 0.26, 0.11],
     awaken: [1450, 0.75, 0.12],
     pulse: [245, 0.45, 0.13],
     barrier: [830, 0.3, 0.08],
@@ -74,14 +78,46 @@ export function Radar({ game: g }) {
         stroke="#ffffff66"
         strokeWidth=".3"
       />
-      {g.boxes.map(({ x, z, w, d }, i) => (
-        <rect
-          key={i}
-          x={x - w / 2}
-          y={z - d / 2}
-          width={w}
-          height={d}
-          fill="#ffffff50"
+      {g.boxes
+        .filter(
+          (o) =>
+            !disabled(g.boxes.world, o) &&
+            (o.y == null ||
+              ((g.me?.y || 0) + 1.6 >= o.y && (g.me?.y || 0) < o.y + o.h)),
+        )
+        .map(({ x, z, w, d }, i) => (
+          <rect
+            key={i}
+            x={x - w / 2}
+            y={z - d / 2}
+            width={w}
+            height={d}
+            fill="#ffffff50"
+          />
+        ))}
+      {g.boxes.world?.floors
+        .filter((f) => f.grade && Math.abs((g.me?.y || 0) - f.y) <= 2.1)
+        .map((o, i) => (
+          <rect
+            key={"r" + i}
+            x={o.x - o.w / 2}
+            y={o.z - o.d / 2}
+            width={o.w}
+            height={o.d}
+            fill="#87e9ff35"
+            stroke="#68ecfe"
+            strokeWidth=".14"
+          />
+        ))}
+      {g.boxes.world?.pads.map((o, i) => (
+        <circle
+          key={"pad" + i}
+          cx={o.x}
+          cy={o.z}
+          r="1.3"
+          fill="none"
+          stroke="#73f7ff"
+          strokeWidth=".4"
         />
       ))}
       {g.drops.map(
@@ -123,6 +159,7 @@ export function Radar({ game: g }) {
                 cx={a.x}
                 cy={a.z}
                 r=".88"
+                opacity={Math.abs((a.y || 0) - (g.me.y || 0)) > 2.5 ? 0.5 : 1}
                 fill={
                   a.boss
                     ? "#ff5544"
@@ -205,6 +242,12 @@ function Hud({ g, input }) {
     net = g.opts.online;
   return (
     <div className="hud">
+      {net && t >= PREP - 5 && t < PREP && <div className="alarmEdge" />}
+      {net && g.changed > t && <div key={g.changed} className="mutating" />}
+      <div className="telemetry">
+        {g.world ? "高度 " + (p.y || 0).toFixed(1) + " m　" : ""}
+        {g.fps ? g.fps + " FPS" : ""}
+      </div>
       {g.scoped && <Scope g={g} />}
       <Radar game={g} />
       <MutationHud g={g} />
@@ -268,7 +311,9 @@ function Hud({ g, input }) {
           ◆{" "}
           {p.hunter && p.pickup === 2
             ? "猎手护盾补满"
-            : supplies[p.pickup].effect}
+            : p.hunter && p.full && p.pickup === 0
+              ? "恢复 1000 生命"
+              : supplies[p.pickup].effect}
         </div>
       )}
       <div className="feed">
@@ -328,7 +373,7 @@ function Hud({ g, input }) {
       )}
       <div className="centerMsg">
         {net && t < PREP ? (
-          <span className="count">
+          <span className={PREP - t <= 5 ? "count urgent" : "count"}>
             母体出现倒计时 <b>{Math.ceil(PREP - t)}</b>
           </span>
         ) : net && g.changed > t ? (
@@ -401,7 +446,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       if (type === "wave") return;
       if (type === "pierce") game.pierce = game.clock + 1.1;
       feedback(game, type, b);
-      if (type === "enemy") b.flash = game.clock + 0.085;
+
       if (type === "hit" || type === "kill") game.hit = game.clock + 0.15;
       if (type === "kill") {
         game.killed = game.clock + 1.25;
@@ -409,6 +454,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       }
       if (type === "hurt") game.damage = game.clock + 0.22;
       if (type === "end") {
+        game.mute?.();
         paused = true;
         setStatus("end");
         save(b);
@@ -424,6 +470,11 @@ export default function Battle({ options, exit, save, replay, link }) {
       setStatus("error");
       return unbind;
     }
+    const sound =
+      options.volume && window.AudioContext
+        ? soundscape((ctx ??= new AudioContext()), game)
+        : null;
+    game.mute = () => sound?.mute(true);
     const events = [];
     function on(el, type, fn) {
       el.addEventListener(type, fn);
@@ -440,6 +491,7 @@ export default function Battle({ options, exit, save, replay, link }) {
     }
     function pause() {
       if (paused || game.done) return;
+      sound?.mute(true);
       paused = true;
       keys = {};
       for (const k in input) input[k] = 0;
@@ -452,6 +504,7 @@ export default function Battle({ options, exit, save, replay, link }) {
     function resume() {
       last = performance.now();
       paused = false;
+      sound?.mute(false);
       setStatus("play");
       lock();
     }
@@ -463,12 +516,24 @@ export default function Battle({ options, exit, save, replay, link }) {
       game.me.yaw += x * s;
       game.pitch = clamp(game.pitch - y * s, -1.15, 1.15);
     }
+    if (touch && options.gyro)
+      on(window, "devicemotion", (e) => {
+        const r = e.rotationRate;
+        if (paused || !r) return;
+        const dt =
+          clamp((e.interval || 16) / 1000, 0.004, 0.05) *
+          (options.gyroSens || 1) *
+          3.49;
+        const sign = screen.orientation?.angle === 270 ? -1 : 1;
+        const filter = (v) => (Math.abs(v) > 0.65 ? clamp(v, -260, 260) : 0);
+        rotate(-filter(r.alpha) * dt, filter(r.gamma) * sign * dt);
+      });
     function action(k) {
       if (k === "KeyG") game.advanced?.();
       if (/^Digit[456]$/.test(k))
         game.choose?.(game.options?.[Number(k[5]) - 4]);
       if (k === "KeyZ") game.toggleZoom();
-      if (k === "KeyB") game.changePack((game.pack + 1) % 3);
+      if (k === "KeyB") game.changePack((game.pack + 1) % game.packs.length);
       if (k === "KeyV") game.heavy();
       if (k === "KeyF") game.transform();
       if (k === "KeyE") game.ability();
@@ -527,7 +592,15 @@ export default function Battle({ options, exit, save, replay, link }) {
       if (paused || e.pointerType === "mouse") return;
       e.preventDefault();
       c.setPointerCapture(e.pointerId);
-      if (e.clientX < innerWidth * 0.4 && !stick)
+      const custom = options.layout?.stick;
+      const overStick =
+        custom &&
+        Math.hypot(
+          e.clientX - (innerWidth * custom[0]) / 100,
+          e.clientY - (innerHeight * custom[1]) / 100,
+        ) <
+          64 * (options.buttonSize || 1);
+      if ((overStick || e.clientX < innerWidth * 0.4) && !stick)
         stick = { id: e.pointerId, x: e.clientX, y: e.clientY };
       else look = { id: e.pointerId, x: e.clientX, y: e.clientY };
     });
@@ -567,7 +640,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       const state = {
         x: k("KeyD") - k("KeyA") || input.x || 0,
         z: k("KeyW") - k("KeyS") || input.z || 0,
-        run: k("ShiftLeft"),
+        run: k("ShiftLeft") || (touch && input.z > 0.94),
         jump: k("Space") || input.jump,
         fire: input.fire,
       };
@@ -578,6 +651,7 @@ export default function Battle({ options, exit, save, replay, link }) {
         if (game.wave !== wave) game.waveTime = game.clock + 2;
         dt -= step;
       }
+      sound?.tick(state.x || state.z);
       view.draw(state.x || state.z);
       if (now - ui > 50) {
         ui = now;
@@ -592,6 +666,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       cancelAnimationFrame(frame);
       events.forEach((f) => f());
       unlock();
+      sound?.close();
       view.close();
     };
   }, []);
@@ -628,8 +703,14 @@ export default function Battle({ options, exit, save, replay, link }) {
             <Pause />
           </button>
           {touch && !g.me.out && (
-            <div className="touch">
-              <div className="stick">
+            <div
+              className="touch"
+              style={{
+                opacity: options.alpha || 1,
+                "--size": options.buttonSize || 1,
+              }}
+            >
+              <div className="stick" style={controlStyle(options, "stick")}>
                 <i
                   style={{
                     transform:
@@ -641,7 +722,12 @@ export default function Battle({ options, exit, save, replay, link }) {
                   }}
                 />
               </div>
-              <button className="shoot" {...press("fire")}>
+              <button
+                aria-label="攻击"
+                className="shoot"
+                style={controlStyle(options, "fire")}
+                {...press("fire")}
+              >
                 <Crosshair size={34} />
               </button>
               {!g.gun.cap && (
@@ -661,7 +747,15 @@ export default function Battle({ options, exit, save, replay, link }) {
                   {g.zoom === 2 ? "4×" : "2×"}
                 </button>
               )}
-              <button {...press("jump")}>
+              <button
+                aria-label="跳跃"
+                style={
+                  options.layout?.jump
+                    ? controlStyle(options, "jump")
+                    : undefined
+                }
+                {...press("jump")}
+              >
                 <ArrowUp />
               </button>
               {!g.me.hunter && !(link && g.me.team) && (
@@ -731,7 +825,7 @@ export default function Battle({ options, exit, save, replay, link }) {
                     F 变身猎手，E 使用技能。联机二阶感染者按 G
                     发动专属技能，4、5、6
                     选择潜能或形态。手机点击对应按钮。屏障抵挡 40
-                    伤害，星潮震退近敌，狂奔消耗 25 生命。
+                    伤害，星潮震退近敌，狂奔消耗 {g.me.full ? 250 : 25} 生命。
                     <br />
                   </>
                 )}

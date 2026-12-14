@@ -11,12 +11,15 @@ export const spawnPoints = (radius) =>
     const pos = (lane * radius) / 18;
     return id % 4 < 2 ? { x: pos, z: edge } : { x: edge, z: -pos };
   });
-export function fillRoster(roster, size, tempo = 1) {
+export function fillRoster(roster, size, tempo = 1, level = 1) {
   const kits = [
     [0, 3, 5],
     [2, 4, 7],
     [8, 9, 6],
     [0, 4, 10],
+    [12, 3, 16],
+    [13, 4, 15],
+    [11, 9, 14],
   ];
   for (let id = 0; id < size; id++) {
     if (roster.has(id)) continue;
@@ -25,7 +28,8 @@ export function fillRoster(roster, size, tempo = 1) {
       loadout: kits[id % kits.length],
       bot: true,
       trinket: id % 3,
-      strain: id % 3,
+      strain: id % 6,
+      level,
       tempo,
     });
   }
@@ -39,7 +43,8 @@ export function direct(c, match, dt) {
     p = sim.me,
     t = match.clock,
     brain = (c.brain ??= { next: 0, roam: 0, shot: 0 });
-  const rate = pace(sim.opts.tempo);
+  const rank = sim.opts.level;
+  const rate = pace(sim.opts.tempo) * (0.84 + 0.16 * rank);
   if (
     t >= brain.next ||
     brain.team !== p.team ||
@@ -63,7 +68,9 @@ export function direct(c, match, dt) {
         const cost =
           dist(a, p) +
           (clear(a, p, sim.boxes) ? 0 : 11) +
-          (a.shield > 0 ? 4 : 0);
+          (a.shield > 0 ? 4 : 0) -
+          (a.hp < a.max * 0.28 ? rank : 0) -
+          (a === brain.foe ? 1 : 0);
         if (cost < best) {
           target = a;
           best = cost;
@@ -71,12 +78,15 @@ export function direct(c, match, dt) {
       }
     const o = match.progress.objective;
     if (o?.type === "device" && p.id % 4 === 1 && best > 4) target = o;
-    if (target !== brain.foe) brain.shot = t + 0.14 + Math.random() * 0.27;
+    if (target !== brain.foe)
+      brain.shot = t + (0.14 + Math.random() * 0.27) / rate;
     brain.foe = target;
     if (t > brain.roam || !brain.goal || dist(p, brain.goal) < 1.6) {
-      brain.goal =
-        match.spawns[Math.floor(Math.random() * match.spawns.length)];
-      brain.roam = t + (2 + Math.random() * 3) / rate;
+      const climb = sim.world && !match.started && p.id % 3 === 0 && t < 15;
+      brain.goal = climb
+        ? sim.world.perches[Math.floor(p.id / 3) % 3]
+        : match.spawns[Math.floor(Math.random() * match.spawns.length)];
+      brain.roam = t + (climb ? 18 : (2 + Math.random() * 3) / rate);
     }
     if (!(brain.weave > t)) {
       brain.sign = Math.random() < 0.5 ? 1 : -1;
@@ -110,8 +120,23 @@ export function direct(c, match, dt) {
             ? med
             : null));
     const goal = brain.pickup || target || brain.goal;
+    if (sim.world && t > (brain.stuckAt || 0)) {
+      if (
+        brain.last &&
+        dist(p, brain.last) < 0.35 &&
+        dist(p, goal) > 2 &&
+        brain.node !== p
+      ) {
+        sim.guide.reset(p);
+        brain.escape = t + 0.4;
+      }
+      brain.last = { x: p.x, z: p.z, y: p.y };
+      brain.stuckAt = t + 1.6;
+    }
     brain.node = sim.guide(p, goal);
   }
+  if (sim.world && brain.node && brain.node !== p && dist(p, brain.node) < 0.67)
+    brain.next = 0;
   const b = brain.foe,
     seen =
       b &&
@@ -132,22 +157,28 @@ export function direct(c, match, dt) {
   const directly = !brain.pickup && seen && clear(p, b, sim.boxes, 0.42);
   if (directly) goal = b;
   const path = Math.atan2(goal.x - p.x, p.z - goal.z) - yaw;
-  const step = !directly
-    ? 1
-    : melee
-      ? d > 1.4
+  const step =
+    goal === p
+      ? 0
+      : !directly
         ? 1
-        : 0
-      : d < 7
-        ? -1
-        : d > 14
-          ? 0.64
-          : 0;
+        : melee
+          ? d > 1.4
+            ? 1
+            : 0
+          : d < 7
+            ? -1
+            : d > 14
+              ? 0.64
+              : 0;
   const side = directly && !melee ? 0.64 * brain.sign : 0;
-  let dx = Math.sin(path) * step + side,
+  let dx =
+      Math.sin(path) * step +
+      side +
+      (brain.escape > t && !directly ? brain.sign * 0.65 : 0),
     dz = Math.cos(path) * step;
   for (const other of match.units) {
-    if (other === p || other.dead) continue;
+    if (other === p || other.dead || Math.abs(other.y - p.y) > 1.5) continue;
     const x = p.x - other.x,
       z = p.z - other.z;
     if (Math.abs(x) > 1 || Math.abs(z) > 1) continue;
@@ -173,7 +204,9 @@ export function direct(c, match, dt) {
     attempt &&
     (melee ||
       Math.random() <
-        (large ? 0.52 : 0.54) * (match.progress.variant === 1 ? 0.81 : 1));
+        (large ? 0.52 : 0.54) *
+          (0.82 + 0.18 * rank) *
+          (match.progress.variant === 1 ? 0.81 : 1));
   if (attempt)
     brain.shot =
       t +
@@ -184,5 +217,17 @@ export function direct(c, match, dt) {
           : 0.14 + Math.random() * 0.13);
   if (fire && melee && d < 1.95 && Math.random() < 0.23) sim.heavy();
   c.at = t;
-  c.input = { yaw, x: dx * speed, z: dz * speed, fire, pitch: 0 };
+  c.input = {
+    jump: !directly && brain.escape > t,
+    yaw,
+    x: dx * speed,
+    z: dz * speed,
+    fire,
+    pitch: seen
+      ? Math.atan2(
+          (b.y || 0) - (p.y || 0),
+          Math.max(0.05, Math.hypot(b.x - p.x, b.z - p.z)),
+        )
+      : 0,
+  };
 }

@@ -1,3 +1,4 @@
+import { stage, castCost, profiles } from "./balance.js";
 // Public definitions shared by the room, input prompts and HUD.
 export const variants = [
   ["经典感染", "近战终结感染者，争夺限时空投"],
@@ -6,13 +7,18 @@ export const variants = [
 ];
 export const trinkets = [
   ["防化服", "抵挡一次致命感染，终阶重击可穿透"],
-  ["余烬环", "感染后额外获得 120 点生命上限"],
+  ["余烬环", "满编场感染后生命上限 +1000，小房 +120"],
   ["共振芯", "攻击力增加 15%，感染后保留"],
+  ["战术甲", "满编场以强化佣兵入场，150 生命，移速 +5%"],
+  ["时序环", "主动技能冷却缩短 20%"],
 ];
 export const strains = [
   ["夜行", "隐身", "隐身 4 秒，攻击时显形"],
   ["雾织", "浓雾", "留下持续 6 秒的干扰雾场"],
   ["迅影", "暴走", "加速并获得 30% 增伤，持续 4 秒"],
+  ["磐岩", "硬化", "获得 6 秒临时护甲，吸收生命上限的 25%"],
+  ["跃迁", "疾行", "突进并解除减速，获得 2 秒加速"],
+  ["鸣雷", "震荡", "震荡附近 6 米内的敌人，使其减速 3 秒"],
 ];
 export const boosts = ["强韧 +20% 生命", "疾速 +12% 移速", "激励 +20% 攻击"];
 export const talents = {
@@ -34,6 +40,16 @@ export const level = (p) =>
   !p.team ? 0 : p.elite || p.evo >= 3 ? 3 : p.carrier || p.evo >= 1 ? 2 : 1;
 export function title(p) {
   if (p.elite) return talents[p.elite][0];
+  if (p.full) {
+    const name = {
+      veteran: "强化佣兵",
+      champion: "辉光猎手",
+      sentinel: "终焉猎手",
+      overlord: "裂界主宰",
+      ascended: "三阶 · " + strains[p.strain ?? 0][0],
+    }[stage(p)];
+    if (name) return name;
+  }
   if (!p.team) return p.hunter ? "裂隙猎手" : "人类";
   return (
     (p.carrier ? "母体 · " : "") +
@@ -45,7 +61,7 @@ export function title(p) {
   );
 }
 export const carrierHP = (n) =>
-  n >= 32 ? 1600 : n >= 16 ? 1200 : Math.min(600, 240 + 60 * (n - 2));
+  n >= 16 ? profiles.mother[0] : Math.min(600, 240 + 60 * (n - 2));
 export const powerBonus = (p, t) =>
   (p.power > t ? 50 : 0) +
   (p.stacks || 0) +
@@ -60,10 +76,11 @@ export function attack(p, t) {
     : powerBonus(p, t) + (p.rally || 0) + (p.elite === "blaze" ? 40 : 0);
   return 100 + extra + (p.buff === 2 ? 20 : 0);
 }
-export const coolScale = (p) => (has(p, "haste") ? 0.65 : 1);
+export const coolScale = (p) =>
+  (has(p, "haste") ? 0.65 : 1) * (p.trinket === 4 ? 0.8 : 1);
 export const hidden = (a, b, t) => !!(a.team !== b.team && b.veil > t);
 export const meteor = {
-  id: 13,
+  id: -3,
   name: "星陨炮",
   code: "M-Ω",
   cap: 6,
@@ -75,7 +92,7 @@ export const meteor = {
   color: 0xff8337,
 };
 export const torrent = {
-  id: 14,
+  id: -4,
   name: "流星阵列",
   code: "V-Ω",
   cap: 96,
@@ -96,7 +113,11 @@ export const special = (p, t) =>
       : null;
 export const fogged = (p, clouds, t) =>
   !p.team &&
-  clouds?.some((c) => c.end > t && Math.hypot(c.x - p.x, c.z - p.z) < 6);
-export const advancedCost = 35;
+  clouds?.some(
+    (c) =>
+      c.end > t &&
+      Math.hypot(c.x - p.x, c.z - p.z, (c.y || 0) - (p.y || 0)) < 6,
+  );
+
 export const canCast = (p, t) =>
-  level(p) >= 2 && !p.dead && p.hp > advancedCost && !(p.specialAt > t);
+  level(p) >= 2 && !p.dead && p.hp > castCost(p) && !(p.specialAt > t);

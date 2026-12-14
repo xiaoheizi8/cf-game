@@ -1,8 +1,9 @@
+import { health, regen, rushCost } from "./balance.js";
 import { coolScale } from "./mutation.js";
 import { PREP, END, hunterLimit } from "./rules.js";
 // Combat rules shared by the offline simulation and the authoritative room.
 export const edge = {
-  id: 12,
+  id: -2,
   name: "星潮双弧",
   code: "Σ",
   slot: 2,
@@ -36,7 +37,16 @@ export const role = (p) =>
   p.team ? "infected" : p.hunter ? "hunter" : "human";
 export const roleName = (p) =>
   p.team ? (p.carrier ? "母体" : "感染者") : p.hunter ? "裂隙猎手" : "人类";
-export const skillFor = (p) => skills[role(p)];
+export function skillFor(p) {
+  const base = skills[role(p)];
+  if (!p.full || (!p.team && !p.hunter)) return base;
+  return {
+    ...base,
+    detail: p.team
+      ? "消耗 250 生命，加速 3 秒"
+      : "震退 6 米内的敌人，造成 900 基础伤害",
+  };
+}
 export function unlock(g) {
   const p = g.me;
   if (!g.bio || p.hunter || p.team || p.dead || g.done) return false;
@@ -53,12 +63,15 @@ export function activate(g, reward = false) {
   const enemies = g.opts.online
     ? g.all.filter((a) => a.team && !a.out).length
     : 3;
-  const hp = 220 + 25 * Math.min(15, enemies);
+  const hp = p.full
+    ? health({ ...p, hunter: true, hunts: 0 })
+    : 220 + 25 * Math.min(15, enemies);
   Object.assign(p, {
     hunter: true,
+    hunts: 0,
     hp,
     max: hp,
-    armor: 50,
+    armor: p.full ? 500 : 50,
     armorUntil: 0,
     shield: 1,
     energy: 0,
@@ -82,7 +95,7 @@ export function skillReady(g) {
     !g.intermission &&
     (!g.opts.online || g.clock >= PREP) &&
     !(p.skillAt > g.clock) &&
-    (!p.team || p.hp > 25)
+    (!p.team || p.hp > rushCost(p))
   );
 }
 export function cast(g, clear, dist) {
@@ -91,15 +104,15 @@ export function cast(g, clear, dist) {
     now = g.clock;
   p.skillAt = now + skillFor(p).cool * coolScale(p);
   if (p.team) {
-    p.hp -= 25;
+    p.hp -= rushCost(p);
     p.healing = 0;
     p.rush = now + 3;
     p.healAt = now + 5;
     p.slow = 0;
-    g.emit("rush", { amount: 25 });
+    g.emit("rush", { amount: rushCost(p) });
   } else if (p.hunter) {
     p.pulse = now + 0.55;
-    p.origin = { x: p.x, z: p.z };
+    p.origin = { x: p.x, z: p.z, y: p.y };
     p.shield = 0;
     g.emit("pulse");
     for (const target of g.all) {
@@ -132,7 +145,7 @@ export function vitals(p, now) {
     p.armor = p.armorUntil = 0;
   }
   if (p.team && p.healAt && p.healAt <= now && p.hp < p.max && !p.dead) {
-    p.hp = Math.min(p.max, p.hp + 12);
+    p.hp = Math.min(p.max, p.hp + regen(p));
     p.healAt = now + 1;
     p.healing = now + 0.65;
   }
@@ -155,6 +168,7 @@ export function strike(a, b, damage, now, critical = false) {
     critical,
     name: b.name,
     x: b.x,
+    y: b.y || 0,
     z: b.z,
     angle: Math.atan2(a.x - b.x, b.z - a.z),
     hp: b.hp,

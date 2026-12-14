@@ -335,3 +335,98 @@
     line-height: 1.55;
   }
 }
+.inspect {
+  position: relative;
+}
+.lensBtns {
+  position: absolute;
+  right: 2%;
+  top: 29%;
+  display: grid;
+  gap: 6px;
+}
+.lensBtns button,
+.inspect .dye {
+  background: #08141e99;
+  border: 1px solid #84bbd24f;
+  color: #d4e8f4;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.inspect .dye[aria-pressed="true"] {
+  color: var(--y);
+  border-color: currentColor;
+}
+.inspect .rotate {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+}
+.inspect .stats small {
+  display: inline;
+  letter-spacing: 0;
+  font-size: 0.65em;
+}
+@media (max-height: 550px) {
+  .inspect .dye {
+    padding: 2px 7px;
+    font-size: 11px;
+  }
+  .bagTabs button {
+    white-space: nowrap;
+    padding: 5px 1px;
+    font-size: 11px;
+  }
+  .bagTabs {
+    gap: 3px;
+  }
+}
+.arsenal.sub {
+  grid-template-rows: minmax(0, 1fr);
+}
+.arsenal > section:first-child {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.arsenal .items {
+  flex: 1;
+  max-height: none;
+  min-height: 0;
+}
+.arsenal .inspect canvas {
+  min-height: 0;
+}
+.arsenal .inspect .stats {
+  margin-bottom: 0;
+}
+.arsenal .items button svg {
+  flex-shrink: 0;
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  .arsenal.sub {
+    padding-block: 2vh;
+  }
+  .arsenal.sub h2 {
+    margin: 2px 0 6px;
+    font-size: 21px;
+  }
+  .arsenal .inspect .stats {
+    padding: 5px 0;
+    margin-top: 6px;
+  }
+  .arsenal .inspect .effects {
+    margin: 2px 0;
+    line-height: 1.2;
+  }
+  .arsenal .inspect .rotate {
+    margin-top: 3px;
+  }
+  .arsenal .inspect .stats b {
+    font-size: 14px;
+  }
+  .arsenal .inspect .stats button {
+    padding: 7px 10px;
+  }
+}

@@ -14,6 +14,10 @@ export function bindRoom(link, game) {
   function receive(s) {
     const me = s.units.find((a) => a.id === link.id);
     if (!me || game.done) return;
+    if (game.world) {
+      game.world.open = s.open;
+      game.world.broken = s.broken;
+    }
     const yaw = game.clock ? game.me.yaw : me.yaw;
     const last = new Map(game.all.map((a) => [a.id, a]));
     game.me = { ...me, yaw };
@@ -29,6 +33,8 @@ export function bindRoom(link, game) {
             !a.dead &&
             Math.hypot(old.x - a.x, old.z - a.z) < 2
           ) {
+            a.toY = a.y || 0;
+            a.y = old.y || 0;
             a.toX = a.x;
             a.toZ = a.z;
             a.x = old.x;
@@ -150,6 +156,7 @@ export function bindRoom(link, game) {
     for (const a of game.all)
       if (a.toX != null) {
         const k = 1 - Math.exp(-dt * 34);
+        a.y += (a.toY - a.y) * k;
         a.x += (a.toX - a.x) * k;
         a.z += (a.toZ - a.z) * k;
       }

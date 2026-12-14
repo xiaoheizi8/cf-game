@@ -9,6 +9,8 @@ export const defaults = [
   [0, 3, 5],
   [1, 4, 6],
   [8, 9, 10],
+  [12, 4, 15],
+  [13, 9, 14],
 ];
 export const heavyStats = (w) => ({
   damage: Math.round(w.damage * 1.85),

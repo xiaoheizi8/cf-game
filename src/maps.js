@@ -1,3 +1,4 @@
+import { createWorld } from "./world.js";
 // Each plan describes half a field. The other side rotates 180°.
 export const fields = [
   {
@@ -38,6 +39,39 @@ export const fields = [
       [-15, 3],
       [0, 0],
       [15, -3],
+    ],
+  },
+  {
+    name: "暮光度假酒店",
+    radius: 30,
+    code: "SOLARA",
+    route: "五层客房 · 泳池喷泉 · 屋顶停机坪",
+    drops: [
+      [-8, 12],
+      [0, 0],
+      [9, -12],
+    ],
+  },
+  {
+    name: "永夜山村",
+    radius: 30,
+    code: "VESPER",
+    route: "钟楼教堂 · 石桥墓穴 · 林间小径",
+    drops: [
+      [-5, 12],
+      [0, 0],
+      [8, -12],
+    ],
+  },
+  {
+    name: "深海隔离实验室",
+    radius: 30,
+    code: "ABYSS",
+    route: "培养大厅 · 反应堆 · 升降机",
+    drops: [
+      [-6, 8],
+      [0, 0],
+      [6, -15],
     ],
   },
 ];
@@ -94,7 +128,9 @@ const plans = [
   ],
 ];
 export const layout = (i) =>
-  plans[i].flatMap(([x, z, w, d]) => [
-    { x, z, w, d },
-    { x: -x, z: -z, w, d },
-  ]);
+  i >= 5
+    ? createWorld(i).walls
+    : plans[i].flatMap(([x, z, w, d]) => [
+        { x, z, w, d },
+        { x: -x, z: -z, w, d },
+      ]);

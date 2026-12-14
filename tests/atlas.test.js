@@ -90,7 +90,7 @@ test("authoritative 32-player snow match enforces preparation, pierce and conver
     state.events.map(([type]) => type),
     ["nova", "pierce", "hit", "hit"],
   );
-  assert.deepEqual([near.hp, far.hp], [1415, 1489]);
+  assert.deepEqual([near.hp, far.hp], [5000 - 185 * 4, 5000 - 111 * 4]);
   room.convert(p);
   assert.equal(g.gun, claw);
   assert.equal(g.zoom, 1);

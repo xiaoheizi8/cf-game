@@ -52,7 +52,7 @@ export function encounter(scene, game, model) {
       const e = entries[i];
       obj.visible = !!e;
       if (e) {
-        obj.position.set(e.x, 0, e.z);
+        obj.position.set(e.x, e.y || 0, e.z);
         update(obj, e);
       }
     });
@@ -65,7 +65,11 @@ export function encounter(scene, game, model) {
     chest.visible = !!o && !device.visible;
     if (o) {
       const item = device.visible ? device : chest;
-      item.position.set(o.x, Math.max(0, (o.lands || 0) - t) * 3, o.z);
+      item.position.set(
+        o.x,
+        (o.y || 0) + Math.max(0, (o.lands || 0) - t) * 3,
+        o.z,
+      );
       gem.rotation.y = t * 1.8;
       halo.rotation.set(0.62, t * 1.4, 0.25);
       marker.position.y = 1.62 + Math.sin(t * 4) * 0.19;
@@ -81,7 +85,7 @@ export function encounter(scene, game, model) {
           new T.MeshBasicMaterial({ color: 0xff60c5 }),
         ),
       (obj) => {
-        obj.position.y = 0.47 + Math.sin(t * 4) * 0.11;
+        obj.position.y += 0.47 + Math.sin(t * 4) * 0.11;
         obj.rotation.y = t;
         obj.scale.y = 1.5;
       },
@@ -118,7 +122,7 @@ export function encounter(scene, game, model) {
         ),
       (obj, a) => {
         const life = (a.burst - t) / 0.42;
-        obj.position.y = 1;
+        obj.position.y += 1;
         obj.scale.setScalar(4.5 * (1 - life));
         obj.material.opacity = life * 0.56;
       },

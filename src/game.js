@@ -1,3 +1,14 @@
+import { stats } from "./balance.js";
+import {
+  canStand,
+  trace,
+  height,
+  fall,
+  walk,
+  updateWorld,
+  breakPane,
+} from "./world.js";
+import { meshRoutes } from "./navigation.js";
 import { special, meteor, has } from "./mutation.js";
 import { fields, layout, newDrops } from "./maps.js";
 import { PREP, pace, heavyStats, defaults } from "./rules.js";
@@ -26,7 +37,7 @@ export const modes = [
   },
 ];
 export { maps, layout, newDrops } from "./maps.js";
-export const levels = ["休闲", "标准", "挑战"];
+export const levels = ["休闲", "标准", "挑战", "专家"];
 export const slots = ["主武器", "副武器", "近战"];
 export const claw = {
   id: -1,
@@ -40,6 +51,12 @@ export const claw = {
   color: 0x84ff41,
 };
 export const effects = {
+  12: "持续输出的六联星束，拥有大容量能源仓。",
+  13: "命中释放半径 4.5 米的引力波，波及伤害为 65%。",
+  14: "镜像双刃可同时命中扇形区域内的多个目标。",
+  15: "重击命中时，目标减速 35%，持续 1.5 秒。",
+  16: "大范围横扫，近身同时命中多个目标。",
+  17: "高速连打，重击前摇较短。",
   8: "电弧可跳向附近两名敌人，造成一半伤害。",
   9: "命中后使敌人减速 35%，持续 1.5 秒。",
   10: "一次挥击可命中前方范围内的多个敌人。",
@@ -63,6 +80,12 @@ export const gear = [
   ["凝霜", "S-04", "冰晶手炮", 1, 30, 0.24, 16, 1.2, 0x52fafa],
   ["星环", "R-5", "回旋刃", 2, 76, 0.53, 0, 0, 0xfa5c9a, 3],
   ["巴雷特", "B-90", "赤曜重狙", 0, 185, 1.48, 5, 2.65, 0xff4d35],
+  ["星旋", "VX-90", "聚束阵列", 0, 25, 0.062, 88, 2.9, 0xffa433],
+  ["引潮", "T-03", "重力脉冲", 0, 86, 0.88, 7, 2.3, 0x50cfff],
+  ["双月", "D-3", "镜像双刃", 2, 63, 0.38, 0, 0, 0x69ffda, 2.7],
+  ["永冻", "Z-8", "晶体巨剑", 2, 144, 0.91, 0, 0, 0x87cdff, 3.6],
+  ["熔心", "R-7", "赤焰战斧", 2, 109, 0.73, 0, 0, 0xff623d, 3.15],
+  ["震星", "M-2", "动力拳套", 2, 43, 0.197, 0, 0, 0xc085ff, 2.1],
 ].map(
   (
     [name, code, type, slot, damage, delay, cap, load, color, range = 80],
@@ -90,15 +113,26 @@ export const initial = {
   quality: 1,
 };
 export const clamp = (x, a, b) => Math.max(a, Math.min(x, b));
-export const dist = (a, b) => Math.hypot(b.x - a.x, b.z - a.z);
+export const dist = (a, b) =>
+  Math.hypot(b.x - a.x, b.z - a.z, (b.y || 0) - (a.y || 0));
 export const free = (a, boxes, radius = 18) =>
   Math.max(Math.abs(a.x), Math.abs(a.z)) < radius - 0.45 &&
-  !boxes.some(
-    (b) =>
-      Math.abs(a.x - b.x) < b.w / 2 + 0.43 &&
-      Math.abs(a.z - b.z) < b.d / 2 + 0.43,
-  );
+  (boxes.world
+    ? canStand(a, boxes.world)
+    : !boxes.some(
+        (b) =>
+          Math.abs(a.x - b.x) < b.w / 2 + 0.43 &&
+          Math.abs(a.z - b.z) < b.d / 2 + 0.43,
+      ));
 export function clear(a, b, boxes, pad = 0) {
+  if (boxes.world) {
+    if (pad > 0) {
+      if (Math.abs((a.y || 0) - (b.y || 0)) > 0.46) return false;
+      const low = (p) => ({ x: p.x, z: p.z, y: (p.y || 0) - 1.14 });
+      if (trace(boxes.world, low(a), low(b), pad)) return false;
+    }
+    return !trace(boxes.world, a, b, pad);
+  }
   const dx = b.x - a.x || 1e-8,
     dz = b.z - a.z || 1e-8;
   return !boxes.some((o) => {
@@ -162,10 +196,25 @@ export class Match {
   constructor(opts, emit = () => {}) {
     this.opts = opts;
     this.emit = emit;
-    this.boxes = layout(opts.map);
+    this.boxes = opts.world?.walls || layout(opts.map);
+    this.world = this.boxes.world;
     this.radius = fields[opts.map].radius;
-    this.starts = starts.map((pair) => pair.map((n) => (n * this.radius) / 18));
-    this.guide = opts.navigation || graph(this.boxes, this.radius);
+    this.starts =
+      opts.map === 7
+        ? [
+            [0, -11],
+            [-9, -21],
+            [9, -21],
+            [20, -19],
+            [0, 25],
+            [-11, 24],
+            [11, 24],
+            [-20, 20],
+          ]
+        : starts.map((pair) => pair.map((n) => (n * this.radius) / 18));
+    this.guide =
+      opts.navigation ||
+      (this.world ? meshRoutes(this.world) : graph(this.boxes, this.radius));
     this.bio = opts.mode === 2;
     this.ffa = opts.mode === 1;
     this.wave = 0;
@@ -209,10 +258,19 @@ export class Match {
   }
   spawn(a, first) {
     let [x, z] = this.starts[a.id % 8];
+
     if (this.bio && a.id) {
       x = ((-15 + ((a.id * 7) % 31)) * this.radius) / 18;
-      z = a.id % 2 ? 2 - this.radius : -6;
-      if (!free({ x, z }, this.boxes, this.radius)) z = 2 - this.radius;
+      z =
+        this.opts.map === 7
+          ? a.id % 2
+            ? 24
+            : 8
+          : a.id % 2
+            ? 2 - this.radius
+            : -6;
+      if (!free({ x, z }, this.boxes, this.radius))
+        z = this.opts.map === 7 ? 25 : 2 - this.radius;
     } else if (!first) {
       const foes = this.all.filter((b) => b.team !== a.team && !b.dead);
       const safety = ([x, z]) =>
@@ -250,6 +308,13 @@ export class Match {
       x,
       z,
       hp,
+      y:
+        this.opts.map === 7 && z === -11 && x === 0 && !this.opts.online
+          ? 4
+          : 0,
+      dy: 0,
+      air: false,
+      jump: 0,
       max: hp,
       boss,
       runner,
@@ -382,11 +447,12 @@ export class Match {
         continue;
       if (drop.type === 0) {
         if (p.hp >= p.max) continue;
-        p.hp = Math.min(p.max, p.hp + 50);
+        p.hp = Math.min(p.max, p.hp + (p.full && p.hunter ? 1000 : 50));
       } else if (drop.type === 1) p.power = this.clock + 10;
       else if (p.hunter) {
-        if (p.armor >= 50) continue;
-        p.armor = 50;
+        const limit = p.full ? 500 : 50;
+        if (p.armor >= limit) continue;
+        p.armor = limit;
       } else {
         p.energy = this.clock + 12;
         this.reload = 0;
@@ -401,6 +467,7 @@ export class Match {
     }
   }
   move(a, x, z) {
+    if (this.world) return walk(this.world, a, x, z, this.clock, this.radius);
     if (free({ x: a.x + x, z: a.z }, this.boxes, this.radius)) a.x += x;
     if (free({ x: a.x, z: a.z + z }, this.boxes, this.radius)) a.z += z;
   }
@@ -476,6 +543,7 @@ export class Match {
     p.shield = 0;
     if (p.hunter) p.slash = this.clock + 0.28;
     this.emit(w === barrett ? "nova" : w.cap ? "shot" : "slice");
+    if (breakPane(this.world, p, this.pitch, w.range)) this.emit("glass");
     const line = [];
     let target,
       near = w.range + (heavy ? 0.32 : 0),
@@ -486,7 +554,12 @@ export class Match {
         dx = b.x - p.x,
         dz = b.z - p.z;
       const side = Math.abs(dx * Math.cos(p.yaw) + dz * Math.sin(p.yaw));
-      const y = 1.58 + this.jump + Math.tan(this.pitch) * d - (b.jump || 0);
+      const y =
+        1.58 +
+        (p.y || 0) +
+        this.jump +
+        Math.tan(this.pitch) * Math.hypot(dx, dz) -
+        height(b);
       if (
         d > near ||
         dx * Math.sin(p.yaw) - dz * Math.cos(p.yaw) < 0 ||
@@ -505,7 +578,7 @@ export class Match {
         line.push({ unit: b, d, critical: y > 1.68 });
         continue;
       }
-      if (w.id === 10 || w === edge) {
+      if ([10, 14, 16].includes(w.id) || w === edge) {
         this.hurt(p, b, Math.round(hit * boost));
         continue;
       }
@@ -519,7 +592,11 @@ export class Match {
         dz = device.z - p.z,
         d = dist(device, p);
       const side = Math.abs(dx * Math.cos(p.yaw) + dz * Math.sin(p.yaw));
-      const y = 1.58 + this.jump + Math.tan(this.pitch) * d;
+      const y =
+        1.58 +
+        (p.y || 0) +
+        this.jump +
+        Math.tan(this.pitch) * Math.hypot(dx, dz);
       if (
         d <= near &&
         !line.some((b) => b.d < d) &&
@@ -529,7 +606,7 @@ export class Match {
         clear(p, device, this.boxes)
       ) {
         this.objective.hitDevice(this, hit);
-        if (w !== edge && w.id !== 10) return;
+        if (w !== edge && ![10, 14, 16].includes(w.id)) return;
       }
     }
     if (line.length) {
@@ -543,9 +620,9 @@ export class Match {
     }
     if (target) {
       const damage = Math.round(hit * boost);
-      if (w.id === 9) target.slow = this.clock + 1.5;
+      if (w.id === 9 || (heavy && w.id === 15)) target.slow = this.clock + 1.5;
       this.hurt(p, target, damage * (head ? 2 : 1), head, heavy ? "heavy" : "");
-      if (w === meteor) {
+      if (w === meteor || w.id === 13) {
         target.burst = this.clock + 0.42;
         for (const b of this.all)
           if (
@@ -631,7 +708,13 @@ export class Match {
     const visible = clear(a, b, this.boxes),
       d = dist(a, b),
       goal = !a.recover && clear(a, b, this.boxes, 0.425) ? b : a.node;
-    a.yaw = Math.atan2(goal.x - a.x, a.z - goal.z);
+    const angle = Math.atan2(goal.x - a.x, a.z - goal.z);
+    const delta = angle - a.yaw;
+    a.yaw += clamp(
+      Math.atan2(Math.sin(delta), Math.cos(delta)),
+      -dt * 6,
+      dt * 6,
+    );
     const speed =
       dt *
       (a.slow > this.clock ? 0.65 : 1) *
@@ -680,12 +763,20 @@ export class Match {
     }
     this.move(
       a,
-      Math.sin(a.yaw) * step + Math.cos(a.yaw) * side + sx,
-      -Math.cos(a.yaw) * step + Math.sin(a.yaw) * side + sz,
+      Math.sin(angle) * step + Math.cos(angle) * side + sx,
+      -Math.cos(angle) * step + Math.sin(angle) * side + sz,
     );
-    if (!a.recover && visible && a.wait <= 0 && d < (this.bio ? 1.55 : 28)) {
+    if (
+      goal !== a &&
+      !a.recover &&
+      visible &&
+      Math.cos(delta) > 0.82 &&
+      a.wait <= 0 &&
+      d < (this.bio ? 1.55 : 28)
+    ) {
       a.wait = this.bio ? 0.83 : 0.43 + Math.random() * 0.35;
       a.shield = 0;
+      a.flash = this.clock + 0.085;
       this.emit("enemy", a);
       if (this.bio || Math.random() < (b.id ? 0.46 : 0.27 + 0.135 * lv))
         this.hurt(
@@ -702,6 +793,7 @@ export class Match {
   step(dt, input = {}) {
     if (this.done) return;
     this.clock += dt;
+    updateWorld(this.world, this.clock, this.all);
     this.time -= dt;
     if (!this.bio && this.time <= 0) {
       const diff = this.ffa
@@ -719,7 +811,10 @@ export class Match {
         if (!this.bio && (a.dead -= dt) <= 0) this.spawn(a, false);
         continue;
       }
-      if (a.id) this.bot(a, dt);
+      if (a.id) {
+        this.bot(a, dt);
+        if (this.world) fall(this.world, a, this.clock, dt, false);
+      }
     }
   }
   control(dt, input) {
@@ -734,17 +829,26 @@ export class Match {
         (dt *
           (a.slow > this.clock ? 0.65 : 1) *
           (a.buff === 1 ? 1.12 : 1) *
-          (a.hunter
-            ? 7.1
-            : this.opts.online && a.team
-              ? a.rush > this.clock
-                ? 10.5
-                : 7.65
-              : this.aim
-                ? 3
-                : input.run
-                  ? 7
-                  : 5.2)) /
+          (a.full
+            ? stats(a)[1] *
+              (a.team || a.hunter
+                ? 7 * (a.rush > this.clock ? 1.4 : 1)
+                : this.aim
+                  ? 3
+                  : input.run
+                    ? 7
+                    : 5.2)
+            : a.hunter
+              ? 7.1
+              : this.opts.online && a.team
+                ? a.rush > this.clock
+                  ? 10.5
+                  : 7.65
+                : this.aim
+                  ? 3
+                  : input.run
+                    ? 7
+                    : 5.2)) /
         Math.max(1, Math.hypot(x, z));
     const oldX = a.x,
       oldZ = a.z;
@@ -753,10 +857,18 @@ export class Match {
       (x * Math.cos(a.yaw) + z * Math.sin(a.yaw)) * s,
       (x * Math.sin(a.yaw) - z * Math.cos(a.yaw)) * s,
     );
-    if (input.jump && !this.jump) this.vy = 5;
-    this.vy -= dt * 15;
-    this.jump = Math.max(0, this.jump + this.vy * dt);
-    if (a.team && (a.x !== oldX || a.z !== oldZ || this.jump || input.jump)) {
+    const scale = a.full ? Math.sqrt(stats(a)[2]) : 1;
+    if (this.world) fall(this.world, a, this.clock, dt, input.jump, scale);
+    else {
+      if (input.jump && !this.jump) this.vy = 5 * scale;
+      this.vy -= dt * 15;
+      this.jump = Math.max(0, this.jump + this.vy * dt);
+      a.jump = this.jump;
+    }
+    if (
+      a.team &&
+      (a.x !== oldX || a.z !== oldZ || a.air || this.jump || input.jump)
+    ) {
       a.healAt = this.clock + 5;
       a.healing = 0;
     }

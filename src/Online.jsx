@@ -53,6 +53,7 @@ export function Online({ data, exit, save, quick, set }) {
         strain: data.strain,
         trinket: data.trinket,
         fill,
+        level: data.level,
         tempo: data.tempo,
         packs: data.packs,
         pack: data.pack,

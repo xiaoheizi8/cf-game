@@ -11,6 +11,10 @@
   gap: 16px;
 }
 .mapChoices {
+  max-height: min(46vh, 422px);
+  overflow: auto;
+  scrollbar-color: var(--y) #142131;
+  scrollbar-width: thin;
   display: grid;
   gap: 6px;
 }

@@ -1,3 +1,4 @@
+import { ControlEditor } from "./Controls";
 import React, { useEffect, useState, useRef } from "react";
 import { defaults, tempos, heavyStats } from "./rules";
 import "./loadout.css";
@@ -47,28 +48,50 @@ const storage = "riftline.v1";
 function read() {
   try {
     const saved = JSON.parse(localStorage.getItem(storage)) || {};
-    const active = { ...initial, ...saved };
+    const active = { ...initial, map: 5, ...saved };
+    if (saved.packs) active.packs = defaults.map((p, i) => saved.packs[i] ?? p);
     if (!saved.packs) active.packs = [active.loadout, ...defaults.slice(1)];
     return active;
   } catch {
     return initial;
   }
 }
-function Preview({ id }) {
+function Preview({ id, skin }) {
   const ref = useRef(),
     [error, set] = useState(false);
   useEffect(() => {
     try {
-      return showcase(ref.current, id);
+      return showcase(ref.current, id, skin);
     } catch {
       set(true);
     }
-  }, [id]);
-  return error ? <p>3D 预览需要 WebGL 2</p> : <canvas ref={ref} />;
+  }, [id, skin]);
+  return error ? (
+    <p>3D 预览需要 WebGL 2</p>
+  ) : (
+    <>
+      <canvas ref={ref} />
+      <div className="lensBtns">
+        {[-1, 1].map((d) => (
+          <button
+            key={d}
+            onClick={() => ref.current?.onscale?.(0.15 * d)}
+            aria-label={d === 1 ? "放大" : "缩小"}
+          >
+            {d === 1 ? "+" : "−"}
+          </button>
+        ))}
+      </div>
+    </>
+  );
 }
+const rarity = (i) => [1, 2, 0, 0, 1, 0, 2, 1, 3, 2, 3, 4, 3, 4, 3, 4, 2, 2][i];
+const tierColor = (i) =>
+  ["#bdcbd1", "#8bf4c4", "#6dbbff", "#d699ff", "#ffca64"][rarity(i)];
 function Arsenal({ data, set }) {
   const [id, pick] = useState(data.loadout[0]),
     w = gear[id],
+    old = gear[data.loadout[w.slot]],
     equipped = data.loadout[w.slot] === id;
   return (
     <main className="arsenal sub">
@@ -111,6 +134,7 @@ function Arsenal({ data, set }) {
                 className={id === v.id ? "active" : ""}
                 onClick={() => pick(v.id)}
                 key={v.id}
+                style={{ borderLeft: "3px solid " + tierColor(v.id) }}
               >
                 <span>
                   {v.name} <em>{v.code}</em>
@@ -122,10 +146,13 @@ function Arsenal({ data, set }) {
       </section>
       <section className="inspect">
         <small>
-          {w.type}　/　{w.code}
+          <span style={{ color: tierColor(id) }}>
+            {["普通", "精良", "稀有", "史诗", "传说"][rarity(id)]}
+          </span>
+          　{w.type}　/　{w.code}
         </small>
         <h2>{w.name}</h2>
-        <Preview id={id} />
+        <Preview id={id} skin={data.skin || 0} />
         {effects[id] && <p className="effects">{effects[id]}</p>}
         {!w.cap && (
           <p className="effects">
@@ -135,16 +162,43 @@ function Arsenal({ data, set }) {
         )}
         <div className="rotate">
           <Rotate3d size={16} /> 拖动旋转
+          {["原色", "熔金", "冰海", "幻紫"].map((s, i) => (
+            <button
+              key={i}
+              className="dye"
+              aria-pressed={i === (data.skin || 0)}
+              onClick={() => set({ skin: i })}
+            >
+              {s}
+            </button>
+          ))}
         </div>
         <div className="stats">
           {[
-            ["伤害", w.damage],
-            ["攻击间隔", w.delay + " s"],
-            w.cap ? ["容量", w.cap] : ["范围", w.range + " m"],
-          ].map(([k, v]) => (
+            ["伤害", w.damage, w.damage - old.damage],
+            ["攻击间隔", w.delay + " s", w.delay - old.delay],
+            w.cap
+              ? ["容量", w.cap, w.cap - old.cap]
+              : ["范围", w.range + " m", w.range - old.range],
+          ].map(([k, v, d]) => (
             <div key={k}>
               {k}
-              <b>{v}</b>
+              <b>
+                {v}
+                {!!d && (
+                  <small
+                    style={{
+                      color: (k === "攻击间隔" ? d < 0 : d > 0)
+                        ? "#6affbc"
+                        : "#ff8269",
+                    }}
+                  >
+                    {" "}
+                    {d > 0 ? "+" : ""}
+                    {Number(d.toFixed(3))}
+                  </small>
+                )}
+              </b>
             </div>
           ))}
           <button
@@ -223,17 +277,20 @@ function Atlas({ map, set }) {
   return (
     <div className="atlas">
       <div className="mapChoices">
-        {maps.map((name, i) => (
-          <button
-            key={name}
-            onClick={() => set({ map: i })}
-            aria-pressed={map === i}
-          >
-            <img src={"./map" + i + ".webp"} alt="" />
-            <span>{name}</span>
-            {map === i && <Check size={17} />}
-          </button>
-        ))}
+        {[5, 6, 7, 0, 1, 2, 3, 4].map((i) => {
+          const name = maps[i];
+          return (
+            <button
+              key={name}
+              onClick={() => set({ map: i })}
+              aria-pressed={map === i}
+            >
+              <img src={"./map" + i + ".webp"} alt="" />
+              <span>{name}</span>
+              {map === i && <Check size={17} />}
+            </button>
+          );
+        })}
       </div>
       <div
         className="mapPhoto"
@@ -354,6 +411,7 @@ function Popup({ type, close, data, set }) {
                 {data.volume ? "开启" : "关闭"}
               </button>
             </div>
+            <ControlEditor data={data} set={set} />
           </>
         )}
         <button
@@ -635,6 +693,7 @@ if (window.self === window.top && matchMedia("(pointer: coarse)").matches) {
   frame.title = "裂隙前线横屏游戏";
   const url = new URL(location.href);
   url.searchParams.set("landscape", "1");
+  frame.allow = "gyroscope; accelerometer";
   frame.allowFullscreen = true;
   frame.src = url.href;
   root.append(frame);

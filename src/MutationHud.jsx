@@ -1,3 +1,4 @@
+import { castCost } from "./balance";
 import React from "react";
 import {
   Dna,
@@ -83,7 +84,9 @@ export function Advanced({ g }) {
   const p = g.me,
     t = g.clock;
   if (!g.opts.online || level(p) < 2) return null;
-  const Icon = [EyeOff, Tornado, ChevronsUp][p.strain];
+  const Icon = [EyeOff, Tornado, ChevronsUp, Shield, ChevronRight, Orbit][
+    p.strain
+  ];
   return (
     <button
       className="advanced"
@@ -94,9 +97,9 @@ export function Advanced({ g }) {
       {strains[p.strain][1]}{" "}
       {p.specialAt > t
         ? Math.ceil(p.specialAt - t) + "s"
-        : p.hp <= 35
+        : p.hp <= castCost(p)
           ? "生命不足"
-          : "−35"}
+          : "−" + castCost(p)}
       {!g.opts.touch && <kbd>G</kbd>}
     </button>
   );
@@ -124,6 +127,11 @@ export function MutationHud({ g }) {
         <strong>
           攻击 {g.attack}% {p.rally > 0 && " · 队伍 +" + p.rally + "%"}
         </strong>
+        {p.hunter && (
+          <span>
+            {title(p)} · 击倒 {p.hunts || 0}
+          </span>
+        )}
         {!!p.team && (
           <span>
             {title(p)} · 进化 {p.evo}

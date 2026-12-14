@@ -8,6 +8,7 @@ const types = {
   ".js": "text/javascript",
   ".css": "text/css",
   ".html": "text/html; charset=utf-8",
+  ".glb": "model/gltf-binary",
   ".webp": "image/webp",
   ".svg": "image/svg+xml",
 };

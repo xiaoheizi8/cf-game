@@ -1,3 +1,4 @@
+import { rushCost, regen } from "./balance";
 import { Advanced } from "./MutationHud";
 import { PREP, hunterLimit } from "./rules";
 import React from "react";
@@ -42,7 +43,11 @@ export function Skills({ g }) {
     : "猎手进度 " + Math.min(p.k, 6) + " / 6";
   if (p.team)
     hint =
-      p.hp <= 25 ? "生命不足" : p.healing > t ? "恢复 +12" : "消耗 25 生命";
+      p.hp <= rushCost(p)
+        ? "生命不足"
+        : p.healing > t
+          ? "恢复 +" + regen(p)
+          : "消耗 " + rushCost(p) + " 生命";
   if (
     g.opts.online &&
     !p.team &&
@@ -95,8 +100,8 @@ export function CombatHud({ g }) {
                 awaken: "裂隙猎手觉醒",
                 pulse: "星潮脉冲",
                 barrier: "护盾 +40",
-                rush: "狂奔",
-                evolve: "进化 · 生命上限 +40",
+                rush: p.specialAt > t + 8 ? "形态技能" : "狂奔",
+                evolve: "进化 · 生命上限 " + p.max,
               }[fx.type]
             }
           </strong>

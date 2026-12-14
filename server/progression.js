@@ -1,9 +1,10 @@
+import { castCost, health, promote } from "../src/balance.js";
 import { PREP } from "../src/rules.js";
 import { clear, dist, free } from "../src/game.js";
 import { activate } from "../src/combat.js";
 import {
   canCast,
-  advancedCost,
+  trinkets,
   coolScale,
   level,
   has,
@@ -20,9 +21,13 @@ export function notify(p, text, t) {
 }
 export function grow(p, t) {
   p.evo++;
-  p.max += 40;
-  p.hp += 40;
-  notify(p, "进化 +40 HP · 攻击 +10%", t);
+  let delta = p.full ? promote(p) : 0;
+  if (!delta) {
+    delta = p.full ? 400 : 40;
+    p.max += delta;
+    p.hp += delta;
+  }
+  notify(p, "进化 +" + delta + " HP · 攻击 +10%", t);
 }
 
 export class Progression {
@@ -39,14 +44,15 @@ export class Progression {
     this.next = variant === 2 ? PREP : PREP + 10;
   }
   init(p, profile) {
-    const entry = (n) => ([0, 1, 2].includes(n) ? n : 0);
-    p.strain = entry(profile.strain);
-    p.trinket = entry(profile.trinket);
+    const entry = (list, i) => (Number.isInteger(i) && list[i] ? i : 0);
+    p.full = this.room.full;
+    p.strain = entry(strains, profile.strain);
+    p.trinket = entry(trinkets, profile.trinket);
     p.suit = profile.trinket === 0;
     p.buff = this.buffs[0];
     p.rally = p.evo = p.inherited = p.stacks = p.exp = 0;
     p.perks = [];
-    if (p.buff === 0) p.hp = p.max = 120;
+    p.hp = p.max = p.full ? health(p) : p.buff === 0 ? 120 : 100;
   }
   infect(p) {
     this.rally = Math.min(240, this.rally + 10);
@@ -108,6 +114,10 @@ export class Progression {
         p.armorUntil = 0;
       }
       p.elite = key;
+      if (p.full) {
+        p.max = Math.max(p.max, health(p));
+        if (!p.team) p.armor *= 10;
+      }
       p.hp = p.max;
       p.shield = 1;
       p.awakening = t + 1.4;
@@ -134,6 +144,8 @@ export class Progression {
           inherited: 0,
           chainUntil: 0,
         });
+        p.buff = this.buffs[0];
+        if (p.full) p.hp = p.max = health(p);
         this.equip(sim);
         sim.emit("return");
       }
@@ -154,16 +166,45 @@ export class Progression {
     const p = sim.me,
       t = this.room.clock;
     if (!canCast(p, t) || !this.room.started) return;
+    const advancedCost = castCost(p);
     p.hp -= advancedCost;
     p.healAt = t + 5;
     p.healing = 0;
     p.specialAt = t + 16 * coolScale(p);
     const fusion = has(p, "fusion") || level(p) === 3;
     if (p.strain === 0 || fusion) p.veil = t + 4;
-    if (p.strain === 1) this.clouds.push({ x: p.x, z: p.z, end: t + 6 });
+    if (p.strain === 1)
+      this.clouds.push({ x: p.x, y: p.y, z: p.z, end: t + 6 });
     if (p.strain === 2 || fusion) p.rush = t + 4;
     if (p.strain === 2) p.frenzy = t + 4;
-    notify(p, strains[p.strain][1] + (fusion ? " · 融合" : "") + " −35 HP", t);
+    if (p.strain === 3) {
+      p.armor = Math.ceil(p.max * 0.25);
+      p.armorUntil = t + 6;
+    }
+    if (p.strain === 4) {
+      p.slow = 0;
+      p.rush = Math.max(t + 2, p.rush || 0);
+      for (let i = 0; i < 30; i++)
+        sim.move(p, 0.15 * Math.sin(p.yaw), -0.15 * Math.cos(p.yaw));
+    }
+    if (p.strain === 5) {
+      p.pulse = t + 0.55;
+      p.origin = { x: p.x, y: p.y, z: p.z };
+      for (const b of sim.all)
+        if (!b.team && !b.dead && dist(b, p) < 6 && clear(p, b, sim.boxes)) {
+          b.slow = t + 3;
+          b.arc = t + 0.55;
+        }
+    }
+    notify(
+      p,
+      strains[p.strain][1] +
+        (fusion ? " · 融合" : "") +
+        " −" +
+        advancedCost +
+        " HP",
+      t,
+    );
     sim.emit("rush", { amount: advancedCost });
   }
   update() {

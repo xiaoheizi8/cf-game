@@ -1,3 +1,7 @@
+import { streaks } from "./trails";
+import { preload, pose, gloves } from "./rig";
+import { district } from "./districts";
+import { height } from "./world";
 import { encounter } from "./encounter";
 import { level, hidden, meteor, torrent, title } from "./mutation";
 import { landmarks } from "./landmarks";
@@ -36,6 +40,18 @@ function model() {
         ry,
         rz,
       ),
+    contour: (points, thickness, color) => {
+      const outline = new T.Shape(points.map(([z, y]) => new T.Vector2(-z, y)));
+      const g = new T.ExtrudeGeometry(outline, {
+        depth: thickness,
+        bevelThickness: 0.006,
+        bevelSize: 0.008,
+        bevelSegments: 2,
+      });
+      part(g, -thickness / 2, 0, 0, color, 0, Math.PI / 2);
+    },
+    ball: (x, y, z, rx, ry, rz, c) =>
+      part(new T.SphereGeometry(1, 12, 8).scale(rx, ry, rz), x, y, z, c),
     peak: (x, y, z, r, h, c, angle) => {
       const g = new T.ConeGeometry(r, h, 6).toNonIndexed();
       g.computeVertexNormals();
@@ -59,7 +75,7 @@ const dark = 0x16232e,
   light = 0x91a7b5,
   gold = 0xf7b035;
 export function weapon(w) {
-  const { box: b, tube: t, build } = model(),
+  const { box: b, tube: t, build, contour } = model(),
     a = w.color;
   const block = (x, y, z, width, h, d, c, rx = 0) =>
     b(x, y, z, width, h, d, c, rx, 0, 0, 0.012);
@@ -174,6 +190,116 @@ export function weapon(w) {
         Math.PI / 2,
       );
     t(0, 0, -0.92, 0.055, 0.08, a, Math.PI / 2);
+  } else if (w.id === 12 || w.id === 13) {
+    const big = w.id === 13;
+    block(0, 0, 0, 0.24, 0.23, 0.46, dark);
+    block(0, -0.14, 0.07, 0.12, 0.21, 0.14, steel);
+    for (const side of [-1, 1]) {
+      block(
+        side * 0.12,
+        0.032,
+        0,
+        0.054,
+        0.19,
+        0.35,
+        big ? 0x257fc4 : 0xb95514,
+      );
+      block(side * 0.15, 0.023, 0, 0.014, 0.035, 0.26, a);
+    }
+    for (let j = 0; j < 6; j++) {
+      const theta = (j * Math.PI) / 3;
+      const x = 0.11 * Math.cos(theta),
+        y = 0.11 * Math.sin(theta);
+      t(x, y, -0.64, big ? 0.038 : 0.05, 0.86, steel, Math.PI / 2);
+      t(x, y, -1.075, 0.033, 0.054, a, Math.PI / 2);
+    }
+    for (let i = 0; i < 5; i++)
+      t(
+        0,
+        0,
+        -0.24 - i * 0.175,
+        big ? 0.24 - i * 0.018 : 0.175,
+        i % 2 ? 0.034 : 0.075,
+        i % 2 ? a : dark,
+        Math.PI / 2,
+      );
+    if (big) t(0, 0, -1, 0.074, 0.22, a, Math.PI / 2);
+  } else if (w.id >= 14) {
+    const dual = w.id === 14 || w.id === 17;
+    for (const side of dual ? [-1, 1] : [0]) {
+      const x = side * 0.27;
+      block(x, 0, 0.08, 0.079, 0.077, 0.32, dark);
+      if (w.id === 17) {
+        block(x, 0, 0, 0.18, 0.135, 0.22, steel);
+        for (let i = -1.5; i <= 1.5; i++)
+          block(x + 0.048 * i, 0.02, -0.128, 0.04, 0.108, 0.084, a);
+      } else if (w.id === 16) {
+        block(x, 0, -0.31, 0.068, 0.07, 0.76, steel);
+        for (const j of [-1, 1]) {
+          const shape = (points, h, color) =>
+            contour(
+              points.map(([x, y]) => [x, j * y]),
+              h,
+              color,
+            );
+          shape(
+            [
+              [-0.79, 0],
+              [-0.72, 0.1],
+              [-0.64, 0.22],
+              [-0.53, 0.29],
+              [-0.29, 0.32],
+              [-0.42, 0.21],
+              [-0.46, 0.095],
+              [-0.39, 0],
+            ],
+            0.075,
+            steel,
+          );
+          shape(
+            [
+              [-0.72, 0.052],
+              [-0.66, 0.148],
+              [-0.57, 0.235],
+              [-0.34, 0.297],
+              [-0.48, 0.219],
+              [-0.57, 0.115],
+            ],
+            0.088,
+            a,
+          );
+          shape(
+            [
+              [-0.64, 0.02],
+              [-0.54, 0.09],
+              [-0.44, 0.053],
+              [-0.44, 0],
+            ],
+            0.107,
+            dark,
+          );
+        }
+        block(0, 0, -0.55, 0.135, 0.105, 0.11, a, 0.785);
+        for (let i = 0; i < 7; i++)
+          block(0, 0, 0.12 - i * 0.052, 0.084, 0.084, 0.024, i % 3 ? a : steel);
+      } else {
+        const len = dual ? 0.5 : 0.87;
+        block(x, 0, -0.06, 0.085, dual ? 0.24 : 0.35, 0.05, a);
+        block(x, 0, -len / 2 - 0.07, 0.063, dual ? 0.08 : 0.158, len, steel);
+        for (let i of [-1, 1])
+          block(
+            x,
+            i * (dual ? 0.04 : 0.079),
+            -len * 0.5 - 0.09,
+            0.04,
+            0.024,
+            len,
+            a,
+          );
+        for (let j = 0; j < 5; j++)
+          block(x, 0, -0.15 - j * 0.067, 0.068, 0.055, 0.017, a, 0.5);
+      }
+    }
   } else if (w === claw) {
     block(0, 0, 0, 0.24, 0.12, 0.22, 0x213529);
     for (let i = -1; i <= 1; i++) {
@@ -281,6 +407,21 @@ export function weapon(w) {
   }
   return build();
 }
+function finish(mesh, skin) {
+  if (!skin) return;
+  const mat = mesh.material;
+  mat.color.set([0xffffff, 0xff9970, 0x86deff, 0xeb99ff][skin]);
+  mat.metalness = 0.38;
+  mat.roughness = 0.34;
+  const attr = mesh.geometry.attributes.color;
+  for (let i = 0; i < attr.count; i++) {
+    const c = new T.Color().fromBufferAttribute(attr, i);
+    if (Math.max(c.r, c.g, c.b) > 0.6)
+      c.set([0, 0xffcd51, 0x66ffff, 0xff65d9][skin]).multiplyScalar(2.2);
+    attr.setXYZ(i, c.r, c.g, c.b);
+  }
+  attr.needsUpdate = true;
+}
 function lights(scene) {
   scene.add(new T.HemisphereLight(0xe1f3ff, 0xa9a6a1, 2));
   const sun = new T.DirectionalLight(0xffedd0, 2.45);
@@ -291,13 +432,18 @@ function lights(scene) {
 export function dispose(scene, renderer) {
   scene.background?.dispose?.();
   scene.traverse((o) => {
+    if (o.isInstancedMesh) o.dispose();
     o.geometry?.dispose();
     o.material?.map?.dispose();
+    o.material?.normalMap?.dispose();
+    o.material?.roughnessMap?.dispose();
+    o.material?.aoMap?.dispose();
+    o.skeleton?.dispose();
     o.material?.dispose();
   });
   renderer.dispose();
 }
-export function showcase(canvas, id) {
+export function showcase(canvas, id, skin = 0) {
   const renderer = new T.WebGLRenderer({
     canvas,
     alpha: true,
@@ -310,21 +456,40 @@ export function showcase(canvas, id) {
   rim.position.set(2, 1, -4);
   scene.add(rim);
   const mesh = weapon(gear[id]);
+  finish(mesh, skin);
   mesh.geometry.center();
   mesh.geometry.computeBoundingSphere();
   const r = mesh.geometry.boundingSphere.radius;
+  mesh.geometry.computeBoundingBox();
+  const shape = mesh.geometry.boundingBox.getSize(new T.Vector3());
   const group = new T.Group();
   group.add(mesh);
   scene.add(group);
   mesh.rotation.y = Math.PI / 2;
   group.rotation.set(0.24, 0.33, -0.12);
+  let zoom = 1;
+  const zoomChange = (d) => {
+    zoom = T.MathUtils.clamp(zoom + d, 0.68, 1.8);
+    render();
+  };
+  canvas.onwheel = (e) => {
+    e.preventDefault();
+    zoomChange(Math.sign(e.deltaY) * -0.08);
+  };
+  canvas.onscale = zoomChange;
   function render() {
     const { clientWidth: w, clientHeight: h } = canvas;
     if (!h) return;
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
-    camera.position.z = (r * 4.6) / Math.min(camera.aspect * 0.87, 2.1);
+    camera.position.z =
+      Math.max(
+        r * 2.35,
+        shape.y * 2.48 + shape.z * 0.42,
+        shape.x * 1.18,
+        (r * 4.95) / camera.aspect,
+      ) / zoom;
     camera.updateProjectionMatrix();
     renderer.render(scene, camera);
   }
@@ -340,11 +505,16 @@ export function showcase(canvas, id) {
   };
   return () => {
     resize.disconnect();
-    canvas.onpointerdown = canvas.onpointermove = null;
+    canvas.onscale =
+      canvas.onwheel =
+      canvas.onpointerdown =
+      canvas.onpointermove =
+        null;
     dispose(scene, renderer);
   };
 }
 export function field(scene, game) {
+  if (game.world) return district(scene, game, model);
   const shape = model(),
     { box: b, tube: t, build } = shape,
     map = game.opts.map;
@@ -634,7 +804,9 @@ function actor(bio, friend, a) {
             : 0x9b3435;
   const group = new T.Group();
   if (bio && level(a) >= 2) {
-    const tint = [0x977aff, 0x5beaff, 0xff8351][a.strain || 0];
+    const tint = [0x977aff, 0x5beaff, 0xff8351, 0xffcf55, 0x78ffa5, 0x886aff][
+      a.strain || 0
+    ];
     for (const s of [-1, 1]) {
       b(0.38 * s, 1.47, 0, 0.34, 0.19, 0.47, tint, 0, 0, s * -0.3);
       if (a.strain === 1)
@@ -890,8 +1062,11 @@ function effects(scene) {
       index++;
       effect.visible = true;
       const point = pulse ? a.origin : a;
-      effect.position.set(point.x, 0.04, point.z);
+      effect.position.set(point.x, height(point) + 0.04, point.z);
       const [rim, disc, wall, sparks] = effect.children;
+      wall.material.blending = T.AdditiveBlending;
+      wall.material.wireframe = !!a.armor;
+      wall.rotation.y = t * 0.85;
       const color =
         warning || blast
           ? 0xff3928
@@ -918,15 +1093,17 @@ function effects(scene) {
               : 0.71;
       rim.scale.setScalar(radius);
       disc.scale.setScalar(radius);
-      const height = warning
+      const wallHeight = warning
         ? 0.12
         : pulse || blast
           ? 1.45 * (1 - fraction)
           : awaken
             ? 2.25
-            : 0.32;
-      wall.scale.set(radius, height, radius);
-      wall.position.y = height / 2;
+            : a.armor
+              ? 1.96
+              : 0.32;
+      wall.scale.set(radius, wallHeight, radius);
+      wall.position.y = wallHeight / 2;
       const opacity = warning
         ? 0.65 + Math.sin(t * 21) * 0.32
         : pulse || awaken || blast
@@ -935,7 +1112,7 @@ function effects(scene) {
       for (const part of [disc, rim, wall]) part.material.color.set(color);
       rim.material.opacity = opacity;
       disc.material.opacity = opacity * (warning ? 0.36 : 0.1);
-      wall.material.opacity = opacity * 0.25;
+      wall.material.opacity = opacity * (a.armor ? 0.55 : 0.25);
       sparks.visible = !!(warning || pulse || awaken || blast || rush);
       if (sparks.visible) {
         for (let i = 0; i < 32; i++) {
@@ -984,6 +1161,9 @@ export function arena(canvas, game) {
   const arms = new T.Scene(),
     eye = new T.PerspectiveCamera(65, 1, 0.01, 6);
   const guns = new Map();
+  let oldGear = null,
+    switched = 0;
+  const trails = streaks(scene, game);
   const fx = effects(scene);
   const battleFx = game.opts.online ? encounter(scene, game, model) : null;
   const crates = game.drops.map(crate);
@@ -995,12 +1175,19 @@ export function arena(canvas, game) {
     new T.MeshBasicMaterial({ color: 0xffd355 }),
   );
   arms.add(flash);
+  preload();
+  const hands = gloves(model);
+  arms.add(...hands);
   const bots = new Map();
+  let resolution = 1,
+    mark = performance.now(),
+    frames = 0,
+    shadowAt = 0;
   const resize = () => {
     const w = canvas.clientWidth,
       h = canvas.clientHeight;
     renderer.setPixelRatio(
-      Math.min(devicePixelRatio, game.opts.quality ? 1.6 : 1),
+      Math.min(devicePixelRatio, game.opts.quality ? 1.6 : 1) * resolution,
     );
     renderer.setSize(w, h, false);
     camera.aspect = eye.aspect = w / h;
@@ -1011,12 +1198,32 @@ export function arena(canvas, game) {
   resize();
   renderer.autoClear = false;
   function draw(moving) {
+    const now = performance.now();
+    frames++;
+    if (now - mark >= 1250) {
+      game.fps = Math.round((frames * 1000) / (now - mark));
+      const next = T.MathUtils.clamp(
+        resolution + (game.fps < 36 ? -0.12 : game.fps > 54 ? 0.06 : 0),
+        0.6,
+        1,
+      );
+      if (next !== resolution) {
+        resolution = next;
+        resize();
+      }
+      frames = 0;
+      mark = now;
+    }
+    if (game.opts.quality && now > shadowAt) {
+      renderer.shadowMap.needsUpdate = true;
+      shadowAt = now + (resolution < 0.8 ? 500 : 150);
+    }
     const p = game.me,
       t = game.clock;
     const watch = p.out ? game.all.find((a) => a.team && !a.dead) : null;
     camera.position.set(
       watch?.x ?? p.x,
-      watch ? 1.68 : p.dead ? 0.65 : 1.58 + game.jump,
+      watch ? height(watch) + 1.68 : height(p) + (p.dead ? 0.65 : 1.58),
       watch?.z ?? p.z,
     );
     camera.rotation.set(
@@ -1040,7 +1247,11 @@ export function arena(canvas, game) {
             : 72;
     camera.updateProjectionMatrix();
     weather?.(t);
-    fx(game.all, t);
+    fx(
+      game.all.filter((a) => !hidden(p, a, t)),
+      t,
+    );
+    trails(t);
     crates.forEach((mesh, i) => {
       mesh.visible = game.drops[i].ready <= t;
       mesh.children[0].position.y = 1.4 + 0.12 * Math.sin(3 * t);
@@ -1107,17 +1318,21 @@ export function arena(canvas, game) {
                       ? 0x293f4e
                       : 0,
       );
-      bot.visible = !a.dead && !hidden(p, a, t) && watch !== a;
+      bot.visible = !hidden(p, a, t) && watch !== a;
       const moved = Math.hypot(bot.position.x - a.x, bot.position.z - a.z);
       bot.userData.stride =
         (bot.userData.stride || 0) + Math.min(0.6, moved) * 2.8;
-      bot.position.set(a.x, a.jump || 0, a.z);
+      bot.position.set(a.x, height(a), a.z);
       bot.rotation.y = -a.yaw;
       bot.children[1].rotation.x =
         Math.sin(bot.userData.stride) * (moved > 0.001 ? 0.47 : 0.06);
       bot.children[2].rotation.x = -bot.children[1].rotation.x;
       bot.children[3].visible = !infected && a.flash > t;
       bot.children[0].position.y = bot.children[3].visible ? 0.045 : 0;
+      const near =
+        Math.hypot(a.x - p.x, a.z - p.z) < (game.opts.quality ? 36 : 20);
+      pose(bot, a, t, infected, near);
+      if (a.dead && (!near || !bot.userData.rig)) bot.visible = false;
     }
     renderer.clear();
     renderer.render(scene, camera);
@@ -1125,11 +1340,17 @@ export function arena(canvas, game) {
     const w = game.gun;
     if (!guns.has(w.id)) {
       const model = weapon(w);
+      if (w.id >= 0) finish(model, game.opts.skin);
       guns.set(w.id, model);
       arms.add(model);
     }
     guns.forEach((g, id) => (g.visible = id === w.id));
     const gun = guns.get(w.id);
+    if (oldGear !== w) {
+      oldGear = w;
+      switched = t;
+    }
+    const drawIn = Math.max(0, 1 - (t - switched) / 0.24);
     const smashing = p.smash > t && !w.cap;
     const kick = smashing
       ? (p.smash - t) / 0.36
@@ -1141,7 +1362,7 @@ export function arena(canvas, game) {
     const load = game.reload ? Math.sin((Math.PI * game.reload) / w.load) : 0;
     const sway = Math.sin(t * 11) * (moving ? 0.014 : 0.002);
     const offset = Math.min(1, eye.aspect / 0.98);
-    if (w === edge) {
+    if (w === edge || w.id === 14 || w.id === 17) {
       const swing = Math.sin(kick * Math.PI);
       gun.position.set(0, -0.285 + sway + 0.09 * swing, -0.56);
       gun.scale.x = offset;
@@ -1151,11 +1372,17 @@ export function arena(canvas, game) {
     } else if (w.cap) {
       gun.position.set(
         (game.aim ? 0.13 : 0.245) * offset + sway,
-        (w === barrett ? -0.355 : -0.295) - load * 0.13 + sway,
+        (w === barrett || w.id === 12 || w.id === 13 || w === meteor
+          ? -0.375
+          : -0.295) -
+          load * 0.13 +
+          sway,
         w === barrett ? -0.72 + kick * 0.11 : -0.57 + kick * 0.045,
       );
       gun.rotation.set(
-        0.085 + kick * (w === barrett ? 0.104 : 0.049) + load * 0.6,
+        (w.id === 12 || w.id === 13 ? 0.044 : 0.085) +
+          kick * (w === barrett ? 0.104 : 0.049) +
+          load * 0.6,
         game.aim ? 0.07 : 0.14,
         -0.07 - load * 0.74,
       );
@@ -1168,8 +1395,9 @@ export function arena(canvas, game) {
             0,
             0.015,
             -[
-              0.91, 1.07, 0.68, 0.5, 0.59, 0, 0, 0, 0.81, 0.6, 0, 1.48, 0, 1, 1,
-            ][w.id],
+              0.91, 1.07, 0.68, 0.5, 0.59, 0, 0, 0, 0.81, 0.6, 0, 1.48, 1.1,
+              1.1,
+            ][w.id] || -1,
           ),
         ),
       );
@@ -1180,7 +1408,11 @@ export function arena(canvas, game) {
           Math.sin(kick * Math.PI) * 0.47) *
           offset,
         -0.24 + sway,
-        w.id === 10 ? -0.72 : w.id === 6 ? -0.63 : -0.48,
+        w.id === 10 || w.id === 15 || w.id === 16
+          ? -0.72
+          : w.id === 6
+            ? -0.63
+            : -0.48,
       );
       gun.rotation.set(0.77 - kick * 0.85, 0.42 + kick * 1.1, -0.54);
     }
@@ -1191,6 +1423,33 @@ export function arena(canvas, game) {
       gun.material.emissive.set(0x704413);
     } else if (!w.cap && w !== edge)
       gun.material.emissive.set(smashing ? 0x995519 : 0);
+    gun.position.y -= 0.21 * drawIn;
+    gun.rotation.z += 0.55 * drawIn;
+    if (w.cap && [8, 11, 12, 13, -3, -4].includes(w.id)) {
+      gun.material.emissive
+        .set(w.color)
+        .multiplyScalar(0.028 + 0.018 * Math.sin(4 * t) + 0.23 * kick);
+    }
+    const dual = w === edge || w.id === 14 || w.id === 17;
+    hands.forEach((hand, i) => {
+      const side = i ? 1 : -1;
+      hand.visible = i === 1 || dual || w.slot === 0;
+      hand.position.set(
+        dual
+          ? side * 0.28 * offset
+          : i
+            ? gun.position.x
+            : gun.position.x - 0.16,
+        i || dual ? gun.position.y - 0.095 : -0.38 - load * 0.09,
+        i || dual ? gun.position.z + 0.14 : -0.77 + load * 0.27,
+      );
+      hand.rotation.set(
+        0.42,
+        side * (i ? 0.18 : 0.65),
+        side * 0.39 - load * 0.4,
+      );
+      hand.material.emissive.set(w === claw ? 0x184726 : dual ? 0x092b44 : 0);
+    });
     renderer.clearDepth();
     renderer.render(arms, eye);
   }

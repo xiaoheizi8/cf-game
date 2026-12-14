@@ -1,3 +1,5 @@
+import { combatScale, promote, profiles } from "../src/balance.js";
+import { updateWorld } from "../src/world.js";
 import { Progression, notify, grow } from "./progression.js";
 import { level, powerBonus, carrierHP, has, attack } from "../src/mutation.js";
 import { fields } from "../src/maps.js";
@@ -13,6 +15,7 @@ export const validKit = (v) =>
 export class Infection {
   constructor(roster, map, random = Math.random, variant = 0) {
     this.random = random;
+    this.full = (roster.size ?? roster.length) >= 16;
     this.clock = 0;
     this.map = map;
     this.progress = new Progression(this, variant);
@@ -27,13 +30,22 @@ export class Infection {
     for (const [id, profile] of roster) {
       const events = [];
       const sim = new Match(
-        { ...initial, ...profile, navigation, online: true, map, mode: 2 },
+        {
+          ...initial,
+          ...profile,
+          world: this.world,
+          navigation,
+          online: true,
+          map,
+          mode: 2,
+        },
         (type, obj) => {
           if (!profile.bot && events.length < 20)
             events.push([type, type === "rush" ? obj : null]);
         },
       );
       navigation = sim.guide;
+      this.world = sim.world;
       Object.assign(sim.me, this.spawns[id], { id, bot: !!profile.bot });
       sim.me.yaw = Math.atan2(-sim.me.x, sim.me.z);
       this.progress.init(sim.me, profile);
@@ -87,10 +99,13 @@ export class Infection {
     const buff = this.progress.buffs[1];
     const base = first
       ? carrierHP(this.units.length)
-      : Math.max(165, Math.round((source?.max || 330) * 0.5));
+      : Math.max(
+          this.full ? profiles.newborn[0] : 165,
+          Math.round((source?.max || 330) * 0.5),
+        );
     const hp =
       (copy ? source.max : Math.round(base * (buff === 0 ? 1.2 : 1))) +
-      (a.trinket === 1 ? 120 : 0);
+      (a.trinket === 1 && !copy ? (this.full ? 1000 : 120) : 0);
     const inherited = powerBonus(a, this.clock);
     if (!first) this.progress.infect(a);
 
@@ -160,8 +175,11 @@ export class Infection {
       bp = this.players.get(b.id);
     const crush = kind === "heavy" && level(a) === 3;
     const raw = crush ? Math.max(50, Math.ceil(n / 2)) : n;
+    const scale = combatScale(a, b);
     const loss = Math.round(
-      ((raw * attack(a, this.clock)) / 100) * (has(b, "shell") ? 0.75 : 1),
+      scale *
+        ((raw * attack(a, this.clock)) / 100) *
+        (has(b, "shell") ? 0.75 : 1),
     );
     const first = strike(a, b, loss, this.clock, critical);
     if (crush && b.hp) {
@@ -171,7 +189,7 @@ export class Infection {
       first.hp = b.hp;
     }
     const info = first;
-    this.progress.gain(a, info.amount * 0.18);
+    this.progress.gain(a, (info.amount * 0.18) / scale);
     if (!b.hp && b.suit && !b.team && !crush) {
       b.suit = false;
       b.hp = 40;
@@ -195,6 +213,13 @@ export class Infection {
       grow(a, this.clock);
       ap.sim.emit("evolve");
     } else {
+      if (a.hunter && a.full) {
+        a.hunts++;
+        if (promote(a)) {
+          a.awakening = this.clock + 1.4;
+          notify(a, "猎手晋阶 · 生命上限 " + a.max, this.clock);
+        }
+      }
       a.stacks = Math.min(30, a.stacks + 5);
       b.out = kind !== "pulse" && !ap.sim.gun.cap;
       b.dead = b.out ? 9999 : 3;
@@ -202,6 +227,7 @@ export class Infection {
       this.progress.remains.push({
         id: b.id,
         x: b.x,
+        y: b.y,
         z: b.z,
         end: this.clock + 9,
       });
@@ -221,6 +247,7 @@ export class Infection {
       }
       this.check();
     }
+    updateWorld(this.world, this.clock, this.units);
     this.progress.update();
     for (const c of this.players.values()) {
       const { sim } = c,
@@ -242,7 +269,8 @@ export class Infection {
           [p.x, p.z] = spots.sort((a, b) => safe(b) - safe(a))[0];
           p.hp = p.max;
           p.hitUntil = p.healing = p.chainUntil = 0;
-          p.jump = 0;
+          p.jump = p.y = p.dy = 0;
+          p.air = false;
           p.shield = 1;
           p.slow = 0;
           sim.jump = sim.vy = 0;
@@ -298,6 +326,10 @@ export class Infection {
       };
       for (const field of [
         "dead",
+        "y",
+        "air",
+        "full",
+        "hunts",
         "jump",
         "bot",
         "hunter",
@@ -333,6 +365,8 @@ export class Infection {
     const { sim, events } = this.players.get(id);
     return {
       op: "state",
+      broken: this.world?.broken,
+      open: this.world?.open,
       variant: this.progress.variant,
       buffs: this.progress.buffs,
       clouds: this.progress.clouds,
