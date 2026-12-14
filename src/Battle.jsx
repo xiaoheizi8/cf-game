@@ -226,12 +226,11 @@ function Scope({ g }) {
           transform="rotate(-90)"
         />
       </svg>
-      {charged && (
-        <span>
-          {g.zoom}×　{g.opts.touch ? "赤曜" : "Z 变倍"}　{" "}
-          {g.reload ? "装填" : g.cool > 0 ? g.cool.toFixed(1) + " s" : "就绪"}
-        </span>
-      )}
+      <span>
+        {g.zoom}×　
+        {g.canZoom ? (g.opts.touch ? "赤曜" : "Z 变倍") : "极光 · 定倍"}　{" "}
+        {g.reload ? "装填" : g.cool > 0 ? g.cool.toFixed(1) + " s" : "就绪"}
+      </span>
     </div>
   );
 }
@@ -416,7 +415,7 @@ function Hud({ g, input }) {
       )}
       {!g.opts.touch && t < (g.bio ? 5 : 9) && (
         <div className="hint">
-          WASD 移动　空格 跳跃　左键 攻击　右键 瞄准或重刀　R 换弹　1–3
+          WASD 移动　空格 跳跃　左键 攻击　右键 狙击开镜或重刀　R 换弹　1–3
           切换　Tab 战绩　Esc {net ? "菜单" : "暂停"}
         </div>
       )}
@@ -509,10 +508,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       lock();
     }
     function rotate(x, y) {
-      const s =
-        options.sens *
-        (touch ? 0.005 : 0.0024) *
-        (game.zoom > 1 ? 1 / game.zoom : game.aim ? 0.55 : 1);
+      const s = options.sens * (touch ? 0.005 : 0.0024) * (1 / game.zoom);
       game.me.yaw += x * s;
       game.pitch = clamp(game.pitch - y * s, -1.15, 1.15);
     }
@@ -567,8 +563,9 @@ export default function Battle({ options, exit, save, replay, link }) {
     on(c, "contextmenu", (e) => e.preventDefault());
     on(c, "wheel", (e) => {
       if (paused) return;
-      if (game.zoom > 1) game.deepZoom = e.deltaY < 0;
-      else game.switch((game.slot + (e.deltaY > 0 ? 1 : 2)) % 3);
+      if (game.scoped) {
+        if (game.canZoom) game.deepZoom = e.deltaY < 0;
+      } else game.switch((game.slot + (e.deltaY > 0 ? 1 : 2)) % 3);
     });
     // Pointer events only report the first press and last release in a mouse chord.
     on(c, "mousedown", (e) => {
@@ -579,8 +576,8 @@ export default function Battle({ options, exit, save, replay, link }) {
         game.fire();
       }
       if (e.button === 2) {
-        if (game.gun.cap) game.aim = true;
-        else game.heavy();
+        if (game.canScope) game.aim = true;
+        else if (!game.gun.cap) game.heavy();
       }
     });
     on(window, "mouseup", (e) => {
@@ -651,8 +648,8 @@ export default function Battle({ options, exit, save, replay, link }) {
         if (game.wave !== wave) game.waveTime = game.clock + 2;
         dt -= step;
       }
-      sound?.tick(state.x || state.z);
-      view.draw(state.x || state.z);
+      view.draw();
+      sound?.tick(view.gaits);
       if (now - ui > 50) {
         ui = now;
         tick((x) => x + 1);
@@ -738,7 +735,7 @@ export default function Battle({ options, exit, save, replay, link }) {
                   重刀
                 </button>
               )}
-              {g.zoom > 1 && (
+              {g.canZoom && (
                 <button
                   className="zoomToggle"
                   aria-label="变倍"
@@ -765,7 +762,7 @@ export default function Battle({ options, exit, save, replay, link }) {
                   </button>
                   <button onClick={() => action("KeyQ")}>切换</button>
 
-                  {!!g.gun.cap && (
+                  {g.canScope && (
                     <button
                       aria-label={g.aim ? "退出瞄准" : "瞄准"}
                       onClick={() => (g.aim = !g.aim)}
@@ -836,7 +833,7 @@ export default function Battle({ options, exit, save, replay, link }) {
                 <br />
                 {touch
                   ? "左侧滑动移动，右侧滑动转向。长按准星攻击。"
-                  : "WASD 移动，Shift 冲刺，空格跳跃，鼠标左键攻击，右键瞄准，R 换弹，数字键 1–3 切换武器。未锁定鼠标时可按住鼠标拖动转向。"}
+                  : "WASD 移动，Shift 冲刺，空格跳跃，鼠标左键攻击，狙击右键开镜，R 换弹，数字键 1–3 切换武器。未锁定鼠标时可按住鼠标拖动转向。"}
               </p>
             )}
             <div className="actions">

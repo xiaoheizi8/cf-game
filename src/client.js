@@ -67,7 +67,7 @@ export function bindRoom(link, game) {
       jump: me.jump || 0,
       feed: s.feed.map((f) => ({ ...f, me: f.id === link.id })),
     });
-    if (me.team || me.hunter) game.aim = false;
+    if (!game.canScope) game.aim = false;
     for (const [type, info] of s.events) {
       if (type === "primary") chosen = 0;
       if (type === "return") {

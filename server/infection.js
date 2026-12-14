@@ -283,8 +283,9 @@ export class Infection {
       const input = c.input;
       p.yaw = input.yaw;
       sim.pitch = input.pitch || 0;
-      sim.aim = !!(input.aim && sim.gun.cap);
       const active = this.clock - c.at < 0.45;
+      sim.aim = active && input.aim;
+
       if (active && this.started) {
         if (c.pick) this.progress.choose(sim, c.pick);
         if (c.advanced) this.progress.cast(sim);
@@ -313,6 +314,7 @@ export class Infection {
     const units = this.units.map((a) => {
       const unit = {
         id: a.id,
+        held: this.players.get(a.id).sim.gun.id,
         name: a.name,
         x: +a.x.toFixed(3),
         z: +a.z.toFixed(3),

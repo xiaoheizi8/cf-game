@@ -43,13 +43,36 @@ export function soundscape(context, game) {
     o.stop(now + length);
   }
   let beat = -1,
-    chime = 4,
-    step = 0;
+    chime = 4;
+  function foot(gait, vol, pan, ghost) {
+    if (!gait?.contact) return;
+    const land = gait.contact === 2,
+      impact = land ? 1.4 : 0.65 + Math.min(0.5, gait.speed * 0.07);
+    ping(ghost ? 63 : land ? 76 : 102, vol * impact, 0.125, pan);
+    const src = ctx.createBufferSource(),
+      lp = ctx.createBiquadFilter(),
+      env = ctx.createGain(),
+      now = ctx.currentTime;
+    src.buffer = buffer;
+    lp.type = "bandpass";
+    lp.frequency.value =
+      game.opts.map === 7 ? 1650 : game.opts.map === 6 ? 670 : 900;
+    env.gain.setValueAtTime(vol * impact * 0.45, now);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.105);
+    src.connect(lp).connect(env);
+    if (ctx.createStereoPanner) {
+      const p = ctx.createStereoPanner();
+      p.pan.value = pan;
+      env.connect(p).connect(master);
+    } else env.connect(master);
+    src.start(now, Math.random());
+    src.stop(now + 0.11);
+  }
   return {
     mute(value) {
       master.gain.setTargetAtTime(value ? 0 : 0.38, ctx.currentTime, 0.03);
     },
-    tick(moving) {
+    tick(gaits) {
       const p = game.me,
         t = game.clock;
       if (p.dead) return;
@@ -70,10 +93,7 @@ export function soundscape(context, game) {
         ping(68, 0.45, 0.21, 0, 0.18);
         if (t < PREP) ping(580, 0.17, 0.21);
       }
-      if (moving && !p.air && !p.jump && t > step) {
-        ping(96, 0.21, 0.09);
-        step = t + 0.31;
-      }
+      foot(gaits.get(p.id), 0.18, 0, p.team && game.bio);
       for (const a of game.all) {
         if (a === p || a.dead || hidden(p, a, t)) continue;
         const x = a.x - p.x,
@@ -83,18 +103,9 @@ export function soundscape(context, game) {
         const pan =
             (x * Math.cos(p.yaw) + z * Math.sin(p.yaw)) / Math.max(1, d),
           vol = 0.34 / (1 + d * 0.4);
-        const old = cache.get(a.id) || { x: a.x, z: a.z, next: 0 };
+        const old = cache.get(a.id) || {};
         if (a.flash > t && old.flash !== a.flash) ping(125, vol, 0.13, pan);
-        if (
-          Math.hypot(old.x - a.x, old.z - a.z) > 1.7 &&
-          old.next < t &&
-          !a.air
-        ) {
-          ping(a.team && game.bio ? 64 : 93, vol * 0.64, 0.1, pan);
-          old.x = a.x;
-          old.z = a.z;
-          old.next = t + 0.22;
-        }
+        foot(gaits.get(a.id), vol * 0.65, pan, a.team && game.bio);
         old.flash = a.flash;
         cache.set(a.id, old);
       }

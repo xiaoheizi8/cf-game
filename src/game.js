@@ -67,6 +67,7 @@ export const supplies = [
   { name: "超载", color: "#ffc33d", effect: "伤害提升 50% · 10 秒" },
   { name: "能源", color: "#53ceff", effect: "弹药补满且不消耗 · 12 秒" },
 ];
+const optics = { 1: [3], 11: [2, 4] };
 export const gear = [
   ["疾风", "VX-7", "突击步枪", 0, 34, 0.11, 30, 1.6, 0xffae2b],
   ["极光", "AR-09", "脉冲狙击枪", 0, 115, 1.05, 6, 2.1, 0x48d4ff],
@@ -90,7 +91,20 @@ export const gear = [
   (
     [name, code, type, slot, damage, delay, cap, load, color, range = 80],
     id,
-  ) => ({ name, code, type, slot, damage, delay, cap, load, color, range, id }),
+  ) => ({
+    name,
+    code,
+    type,
+    slot,
+    damage,
+    delay,
+    cap,
+    load,
+    color,
+    range,
+    id,
+    optics: optics[id],
+  }),
 );
 export const barrett = gear[11];
 export const initial = {
@@ -395,18 +409,30 @@ export class Match {
     this.emit("wind");
     return true;
   }
+  get canScope() {
+    return !!this.gun.optics && !this.me.dead && !this.done;
+  }
+  get aim() {
+    return this._aim && this.canScope && this._optic === this.gun;
+  }
+  set aim(request) {
+    this._aim = !!request && this.canScope;
+    this._optic = this._aim ? this.gun : null;
+    if (!this._aim) this.deepZoom = false;
+  }
   get scoped() {
-    return (
-      this.aim &&
-      !this.me.dead &&
-      (this.gun === barrett || this.gun === gear[1])
-    );
+    return this.aim;
+  }
+  get canZoom() {
+    return this.scoped && this.gun.optics.length > 1;
   }
   get zoom() {
-    return this.scoped && this.gun === barrett ? (this.deepZoom ? 4 : 2) : 1;
+    return this.scoped
+      ? this.gun.optics[this.deepZoom && this.canZoom ? 1 : 0]
+      : 1;
   }
   toggleZoom() {
-    if (this.scoped && this.gun === barrett) this.deepZoom = !this.deepZoom;
+    if (this.canZoom) this.deepZoom = !this.deepZoom;
   }
   get gun() {
     if (this.me.hunter) return edge;
@@ -476,6 +502,7 @@ export class Match {
     const info = strike(a, b, n, this.clock, critical);
     if (b === this.me) this.emit("hurt", info);
     if (!b.hp) {
+      if (b === this.me) this.aim = false;
       b.d++;
       a.k++;
       recordKill(a, this.clock);
@@ -542,6 +569,7 @@ export class Match {
     }
     p.shield = 0;
     if (p.hunter) p.slash = this.clock + 0.28;
+    p.flash = this.clock + 0.1;
     this.emit(w === barrett ? "nova" : w.cap ? "shot" : "slice");
     if (breakPane(this.world, p, this.pitch, w.range)) this.emit("glass");
     const line = [];

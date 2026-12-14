@@ -150,6 +150,11 @@ function Arsenal({ data, set }) {
             {["普通", "精良", "稀有", "史诗", "传说"][rarity(id)]}
           </span>
           　{w.type}　/　{w.code}
+          {!!w.cap && (
+            <span className="opticLabel">
+              　{w.optics ? w.optics.join("× / ") + "×" : "无倍率"}
+            </span>
+          )}
         </small>
         <h2>{w.name}</h2>
         <Preview id={id} skin={data.skin || 0} />
@@ -365,7 +370,8 @@ function Popup({ type, close, data, set }) {
         ) : type === "操作指南" ? (
           <>
             <p>
-              电脑使用鼠标转向，按住左键连续攻击，右键瞄准。若浏览器未锁定指针，按住鼠标拖动转向。
+              电脑使用鼠标转向，按住左键连续攻击，极光右键固定 3×，赤曜可切换 2×
+              / 4×，其余远程装备无倍率。若浏览器未锁定指针，按住鼠标拖动转向。
             </p>
             <p>
               生化模式按 E 释放技能，按 F 变身，手机点击对应按钮。单人击杀 6

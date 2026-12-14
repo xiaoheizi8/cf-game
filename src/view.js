@@ -1,3 +1,4 @@
+import { advance } from "./stride.js";
 import { streaks } from "./trails";
 import { preload, pose, gloves } from "./rig";
 import { district } from "./districts";
@@ -74,11 +75,11 @@ const dark = 0x16232e,
   steel = 0x435769,
   light = 0x91a7b5,
   gold = 0xf7b035;
-export function weapon(w) {
+export function weapon(w, compact = false) {
   const { box: b, tube: t, build, contour } = model(),
     a = w.color;
   const block = (x, y, z, width, h, d, c, rx = 0) =>
-    b(x, y, z, width, h, d, c, rx, 0, 0, 0.012);
+    b(x, y, z, width, h, d, c, rx, 0, 0, compact ? 0 : 0.012);
   if (w === edge) {
     for (const s of [-1, 1]) {
       block(s * 0.31, -0.09, 0.01, 0.105, 0.12, 0.35, dark);
@@ -397,15 +398,228 @@ export function weapon(w) {
           t(0, 0.165, z, 0.08, 0.093, steel, Math.PI / 2);
         t(0, 0.165, 0.069, 0.059, 0.006, a, Math.PI / 2);
       } else {
-        block(0, 0.13, -0.095, 0.128, 0.065, 0.133, dark);
-        for (let sign of [-1, 1])
-          block(sign * 0.052, 0.197, -0.09, 0.02, 0.106, 0.033, steel);
-        block(0, 0.245, -0.09, 0.112, 0.018, 0.033, steel);
-        block(0, 0.142, -0.022, 0.062, 0.009, 0.013, a);
+        block(0, 0.135, -0.074, 0.125, 0.039, 0.16, dark);
+        block(0, 0.152, -0.01, 0.091, 0.026, 0.011, a);
       }
     } else block(0, 0.098, 0, 0.078, 0.026, 0.049, a);
   }
-  return build();
+  if (w.cap) {
+    const ice = 0xcae6f4,
+      black = 0x0b1726;
+    const stripe = (x, y, z, width, height, length, color, tilt = 0) =>
+      b(x, y, z, width, height, length, color, tilt, 0, 0);
+    for (const s of [-1, 1]) {
+      if ([0, 1, 2, 8].includes(w.id)) {
+        const c = [0xc7d2df, 0xe9f6ff, 0xc9513a, 0x6756ab][
+          w.id === 8 ? 3 : w.id
+        ];
+        const len = w.id === 2 ? 0.205 : w.id === 1 ? 0.48 : 0.35;
+        block(0.083 * s, 0.048, -len * 0.5 - 0.036, 0.029, 0.089, len, c);
+        stripe(
+          0.1 * s,
+          0.04,
+          -len * 0.5 - 0.033,
+          0.008,
+          0.025,
+          len * 0.81,
+          black,
+        );
+        for (let i = 0; i < 3; i++)
+          stripe(
+            0.106 * s,
+            0.046,
+            -0.078 - i * 0.034,
+            0.007,
+            0.056,
+            0.012,
+            a,
+            -0.41,
+          );
+        block(0.073 * s, -0.029, 0.147, 0.029, 0.095, 0.28, steel, 0.14);
+        stripe(0.089 * s, -0.025, 0.13, 0.01, 0.014, 0.216, a, 0.14);
+        if (!compact)
+          for (const z of [-0.057, -len + 0.024])
+            t(0.097 * s, 0.066, z, 0.011, 0.015, black, 0, Math.PI / 2);
+        if (w.id === 2) {
+          block(0.066 * s, 0.006, -0.398, 0.046, 0.137, 0.183, c, 0.14);
+          block(0.075 * s, -0.078, -0.358, 0.033, 0.063, 0.167, black, -0.24);
+        }
+        if (w.id === 8) {
+          block(0.118 * s, 0.055, -0.335, 0.04, 0.048, 0.38, ice, 0.06);
+          stripe(0.143 * s, 0.053, -0.335, 0.008, 0.018, 0.29, a, 0.06);
+        }
+        if (w.id === 1) {
+          block(0.067 * s, 0.197, -0.136, 0.035, 0.109, 0.226, ice, -0.15);
+          block(0.085 * s, 0.197, -0.136, 0.015, 0.021, 0.182, a, -0.15);
+        }
+      } else if (w.slot === 1) {
+        const c = w.id === 4 ? 0x9379cf : w.id === 9 ? 0xb6f2f4 : 0x67889b;
+        block(0.064 * s, 0.04, -0.07, 0.029, 0.092, 0.206, c);
+        for (let j = 0; j < 4; j++)
+          stripe(
+            0.081 * s,
+            0.043,
+            -0.014 - 0.028 * j,
+            0.009,
+            0.054,
+            0.011,
+            black,
+            0.3,
+          );
+        if (w.id === 4)
+          block(0.071 * s, -0.021, -0.286, 0.038, 0.114, 0.186, steel, -0.16);
+        if (w.id === 9)
+          for (let i = 0; i < 3; i++)
+            block(
+              0.102 * s,
+              0.026,
+              -0.2 - i * 0.05,
+              0.027,
+              0.127,
+              0.022,
+              ice,
+              -0.48,
+            );
+      } else if (w === barrett) {
+        block(0.083 * s, 0.021, 0.2, 0.034, 0.11, 0.328, 0xa72032);
+        for (let i = 0; i < 4; i++)
+          stripe(
+            0.102 * s,
+            0.025,
+            0.11 + i * 0.048,
+            0.009,
+            0.076,
+            0.021,
+            i === 0 ? a : ice,
+            -0.45,
+          );
+        for (let i = 0; i < 8; i++)
+          stripe(
+            0.08 * s,
+            0.19,
+            -0.23 + i * 0.032,
+            0.015,
+            0.03,
+            0.012,
+            i % 2 ? ice : steel,
+          );
+      } else {
+        const width = w.id >= 12 ? 0.158 : 0.13;
+        for (let i = 0; i < 5; i++)
+          stripe(
+            width * s,
+            0.022,
+            -0.072 + i * 0.034,
+            0.012,
+            0.118,
+            0.014,
+            i === 4 ? a : black,
+            0.35,
+          );
+        block(0.103 * s, 0.112, -0.115, 0.062, 0.049, 0.38, ice);
+        for (let i = 0; i < 3; i++)
+          stripe(0.071 * s, 0.139, -0.039 + i * 0.048, 0.038, 0.014, 0.023, a);
+      }
+    }
+    if (!compact) {
+      // A segmented enamel crest and an illuminated status panel on the rear face.
+      const back =
+        w === barrett
+          ? 0.49
+          : w.slot
+            ? 0.027
+            : w.id >= 12
+              ? 0.234
+              : w.id < 0
+                ? 0.1
+                : 0.384;
+      const y =
+        w === barrett
+          ? -0.024
+          : w.slot
+            ? 0.017
+            : w.id >= 12 || w.id < 0
+              ? 0.012
+              : -0.026;
+      const width = w.slot ? 0.084 : 0.125;
+      block(0, y, back, width, 0.082, 0.019, black);
+      for (let i = 0; i < 4; i++)
+        stripe(
+          (i - 1.5) * width * 0.175,
+          y + 0.013,
+          back + 0.013,
+          width * 0.132,
+          0.017,
+          0.005,
+          i === 3 ? light : a,
+        );
+      stripe(0, y - 0.015, back + 0.012, width * 0.64, 0.006, 0.004, steel);
+      if (w.optics) {
+        const opticY = w === barrett ? 0.19 : 0.165,
+          opticZ = w === barrett ? 0.161 : 0.089;
+        t(0, opticY, opticZ - 0.013, 0.094, 0.03, black, Math.PI / 2);
+        t(0, opticY, opticZ + 0.002, 0.076, 0.003, a, Math.PI / 2);
+        for (let j = 0; j < 6; j++)
+          t(
+            0,
+            opticY,
+            opticZ + 0.005 + j * 0.001,
+            0.067 - j * 0.005,
+            0.002,
+            j === 0
+              ? 0x183557
+              : j === 1
+                ? 0x164064
+                : j === 2
+                  ? 0x142e4a
+                  : 0x0e203e,
+            Math.PI / 2,
+          );
+        for (let i = 0; i < 20; i++) {
+          const phi = (i * Math.PI) / 10;
+          b(
+            0.086 * Math.sin(phi),
+            opticY + 0.086 * Math.cos(phi),
+            opticZ,
+            0.015,
+            0.01,
+            0.014,
+            i % 5 === 0 ? a : light,
+            0,
+            0,
+            -phi,
+          );
+        }
+        t(
+          -0.026,
+          opticY + 0.023,
+          opticZ + 0.013,
+          0.011,
+          0.004,
+          ice,
+          Math.PI / 2,
+        );
+      }
+    }
+  }
+  const item = build();
+  if (w.cap && !compact) {
+    item.material.metalness = 0.31;
+    item.material.roughness = 0.39;
+    item.material.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        `
+     float rim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)),0.0,1.0),3.0);
+     vec3 tint = diffuseColor.rgb;
+     float glow = smoothstep(.38,.88,max(tint.r,max(tint.g,tint.b))-min(tint.r,min(tint.g,tint.b)));
+     outgoingLight += vec3(.14,.23,.35)*rim + tint*glow*.43;
+     #include <opaque_fragment>
+    `,
+      );
+    };
+  }
+  return item;
 }
 function finish(mesh, skin) {
   if (!skin) return;
@@ -1177,6 +1391,7 @@ export function arena(canvas, game) {
   arms.add(flash);
   preload();
   const hands = gloves(model);
+  const anchor = new T.Vector3();
   arms.add(...hands);
   const bots = new Map();
   let resolution = 1,
@@ -1197,7 +1412,17 @@ export function arena(canvas, game) {
   observer.observe(canvas);
   resize();
   renderer.autoClear = false;
-  function draw(moving) {
+  const gaits = new Map(),
+    props = new Map();
+  const prop = (id) => {
+    const w =
+      gear[id] ??
+      (id === meteor.id ? meteor : id === torrent.id ? torrent : gear[0]);
+    if (!props.has(w)) props.set(w, weapon(w, true));
+    return props.get(w).clone();
+  };
+  let lastFrame;
+  function draw() {
     const now = performance.now();
     frames++;
     if (now - mark >= 1250) {
@@ -1220,6 +1445,15 @@ export function arena(canvas, game) {
     }
     const p = game.me,
       t = game.clock;
+    const dt = (now - (lastFrame ?? now)) / 1000;
+    lastFrame = now;
+    for (const a of game.all) {
+      const gait = gaits.get(a.id) || {};
+      const sampled = game.opts.online && a === p;
+      const delta = sampled ? t - (gait.clock ?? t) : dt;
+      gait.clock = t;
+      gaits.set(a.id, advance(gait, a, delta));
+    }
     const watch = p.out ? game.all.find((a) => a.team && !a.dead) : null;
     camera.position.set(
       watch?.x ?? p.x,
@@ -1240,11 +1474,7 @@ export function arena(canvas, game) {
           ? T.MathUtils.radToDeg(
               2 * Math.atan(Math.tan(Math.PI / 5) / game.zoom),
             )
-          : game.aim
-            ? game.gun.id === 1
-              ? 29
-              : 52
-            : 72;
+          : 72;
     camera.updateProjectionMatrix();
     weather?.(t);
     fx(
@@ -1319,19 +1549,21 @@ export function arena(canvas, game) {
                       : 0,
       );
       bot.visible = !hidden(p, a, t) && watch !== a;
-      const moved = Math.hypot(bot.position.x - a.x, bot.position.z - a.z);
-      bot.userData.stride =
-        (bot.userData.stride || 0) + Math.min(0.6, moved) * 2.8;
+      const gait = gaits.get(a.id);
       bot.position.set(a.x, height(a), a.z);
       bot.rotation.y = -a.yaw;
       bot.children[1].rotation.x =
-        Math.sin(bot.userData.stride) * (moved > 0.001 ? 0.47 : 0.06);
+        Math.cos(gait.phase * Math.PI * 2) * gait.weight * 0.55 * gait.forward;
       bot.children[2].rotation.x = -bot.children[1].rotation.x;
-      bot.children[3].visible = !infected && a.flash > t;
+      bot.children[3].visible =
+        !infected &&
+        !a.hunter &&
+        a.flash > t &&
+        (a.held == null || a.held < 0 || gear[a.held]?.cap > 0);
       bot.children[0].position.y = bot.children[3].visible ? 0.045 : 0;
       const near =
         Math.hypot(a.x - p.x, a.z - p.z) < (game.opts.quality ? 36 : 20);
-      pose(bot, a, t, infected, near);
+      pose(bot, a, t, infected, near, gait, prop);
       if (a.dead && (!near || !bot.userData.rig)) bot.visible = false;
     }
     renderer.clear();
@@ -1352,41 +1584,53 @@ export function arena(canvas, game) {
     }
     const drawIn = Math.max(0, 1 - (t - switched) / 0.24);
     const smashing = p.smash > t && !w.cap;
-    const kick = smashing
-      ? (p.smash - t) / 0.36
-      : Math.max(
-          0,
-          1 -
-            (w.delay - Math.min(game.cool, w.delay)) / (w.cap ? 0.12 : w.delay),
-        );
+    const kick =
+      drawIn > 0 && !(p.flash > t)
+        ? 0
+        : smashing
+          ? (p.smash - t) / 0.36
+          : Math.max(
+              0,
+              1 -
+                (w.delay - Math.min(game.cool, w.delay)) /
+                  (w.cap ? 0.12 : w.delay),
+            );
     const load = game.reload ? Math.sin((Math.PI * game.reload) / w.load) : 0;
-    const sway = Math.sin(t * 11) * (moving ? 0.014 : 0.002);
+    const stride = gaits.get(p.id),
+      phase = stride.phase * Math.PI * 2,
+      pace = stride.weight;
+    const sway = Math.sin(phase) * 0.015 * pace;
+    const bob =
+      Math.sin(t * 2.8) * 0.0024 +
+      Math.cos(phase * 2) * pace * 0.009 -
+      0.032 * stride.landing +
+      (stride.air ? 0.014 : 0);
     const offset = Math.min(1, eye.aspect / 0.98);
     if (w === edge || w.id === 14 || w.id === 17) {
       const swing = Math.sin(kick * Math.PI);
-      gun.position.set(0, -0.285 + sway + 0.09 * swing, -0.56);
+      gun.position.set(0, -0.285 + bob + 0.09 * swing, -0.56);
       gun.scale.x = offset;
       gun.rotation.set(0.53 - 0.44 * swing, 0, 0.34 * swing);
       gun.material.emissive.set(swing > 0.5 ? 0x226277 : 0x082035);
       flash.visible = false;
     } else if (w.cap) {
       gun.position.set(
-        (game.aim ? 0.13 : 0.245) * offset + sway,
+        0.245 * offset + sway,
         (w === barrett || w.id === 12 || w.id === 13 || w === meteor
           ? -0.375
           : -0.295) -
           load * 0.13 +
-          sway,
+          bob,
         w === barrett ? -0.72 + kick * 0.11 : -0.57 + kick * 0.045,
       );
       gun.rotation.set(
         (w.id === 12 || w.id === 13 ? 0.044 : 0.085) +
           kick * (w === barrett ? 0.104 : 0.049) +
           load * 0.6,
-        game.aim ? 0.07 : 0.14,
+        0.14,
         -0.07 - load * 0.74,
       );
-      flash.visible = kick > 0.57;
+      flash.visible = p.flash > t && kick > 0.57 && !game.reload;
       flash.material.color.set(w === barrett ? 0xff6848 : 0xffd355);
       flash.scale.setScalar(w === barrett ? 2 : 1);
       flash.position.copy(
@@ -1407,7 +1651,7 @@ export function arena(canvas, game) {
         ((w.id === 10 || w.id === 6 ? 0.38 : 0.27) -
           Math.sin(kick * Math.PI) * 0.47) *
           offset,
-        -0.24 + sway,
+        -0.24 + bob,
         w.id === 10 || w.id === 15 || w.id === 16
           ? -0.72
           : w.id === 6
@@ -1424,7 +1668,8 @@ export function arena(canvas, game) {
     } else if (!w.cap && w !== edge)
       gun.material.emissive.set(smashing ? 0x995519 : 0);
     gun.position.y -= 0.21 * drawIn;
-    gun.rotation.z += 0.55 * drawIn;
+    gun.rotation.z += 0.55 * drawIn + sway * 1.4 - stride.side * pace * 0.048;
+    gun.rotation.x += 0.07 * stride.landing - (stride.air ? 0.045 : 0);
     if (w.cap && [8, 11, 12, 13, -3, -4].includes(w.id)) {
       gun.material.emissive
         .set(w.color)
@@ -1434,20 +1679,33 @@ export function arena(canvas, game) {
     hands.forEach((hand, i) => {
       const side = i ? 1 : -1;
       hand.visible = i === 1 || dual || w.slot === 0;
-      hand.position.set(
-        dual
-          ? side * 0.28 * offset
-          : i
-            ? gun.position.x
-            : gun.position.x - 0.16,
-        i || dual ? gun.position.y - 0.095 : -0.38 - load * 0.09,
-        i || dual ? gun.position.z + 0.14 : -0.77 + load * 0.27,
-      );
-      hand.rotation.set(
-        0.42,
-        side * (i ? 0.18 : 0.65),
-        side * 0.39 - load * 0.4,
-      );
+      if (w.cap) {
+        anchor.set(
+          i ? 0.02 : -0.086,
+          i ? -0.121 : -0.113,
+          i ? 0.112 : w.id === 2 ? -0.123 : -0.235,
+        );
+        hand.position
+          .copy(anchor.applyQuaternion(gun.quaternion))
+          .add(gun.position);
+        if (!i) {
+          hand.position.y -= load * 0.18;
+          hand.position.x -= load * 0.13;
+          hand.position.z += load * 0.19;
+        }
+        hand.rotation.set(
+          i ? 0.55 : 0.43 + load * 0.52,
+          i ? 0.19 : -0.64,
+          i ? 0.45 - load * 0.55 : -0.64 + load * 0.5,
+        );
+      } else {
+        hand.position.set(
+          dual ? side * 0.28 * offset : gun.position.x,
+          gun.position.y - 0.095,
+          gun.position.z + 0.14,
+        );
+        hand.rotation.set(0.42, side * (i ? 0.18 : 0.65), side * 0.39);
+      }
       hand.material.emissive.set(w === claw ? 0x184726 : dual ? 0x092b44 : 0);
     });
     renderer.clearDepth();
@@ -1455,8 +1713,13 @@ export function arena(canvas, game) {
   }
   return {
     draw,
+    gaits,
     close() {
       observer.disconnect();
+      for (const m of props.values()) {
+        m.geometry.dispose();
+        m.material.dispose();
+      }
       sun.shadow.dispose();
       dispose(arms, renderer);
       dispose(scene, renderer);
