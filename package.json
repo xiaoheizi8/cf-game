@@ -1,0 +1,22 @@
+{
+  "name": "riftline-h5",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --base=./",
+    "preview": "vite preview",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "lucide-react": "^0.535.0",
+    "three": "~0.179.1"
+  },
+  "devDependencies": {
+    "vite": "^7.1.2",
+    "prettier": "^3.6.2"
+  }
+}

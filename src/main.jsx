@@ -1,0 +1,479 @@
+import React, { useEffect, useState, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Settings,
+  Volume2,
+  VolumeX,
+  Maximize,
+  Minimize,
+  ChartNoAxesColumn,
+  Gamepad2,
+  Box,
+  ChevronRight,
+  ChevronsRight,
+  MapPin,
+  Users,
+  Target,
+  Timer,
+  Check,
+  X,
+  Keyboard,
+  Activity,
+  Swords,
+  Crosshair,
+  Biohazard,
+  Shield,
+  Medal,
+  Rotate3d,
+  Pencil,
+  SlidersHorizontal,
+} from "lucide-react";
+import { gear, slots, maps, modes, levels, initial } from "./game";
+import Battle, { tone } from "./Battle";
+import { showcase } from "./view";
+import "./style.css";
+import "./game.css";
+const storage = "riftline.v1";
+function read() {
+  try {
+    return { ...initial, ...JSON.parse(localStorage.getItem(storage)) };
+  } catch {
+    return initial;
+  }
+}
+function Preview({ id }) {
+  const ref = useRef(),
+    [error, set] = useState(false);
+  useEffect(() => {
+    try {
+      return showcase(ref.current, id);
+    } catch {
+      set(true);
+    }
+  }, [id]);
+  return error ? <p>3D 预览需要 WebGL 2</p> : <canvas ref={ref} />;
+}
+function Arsenal({ data, set }) {
+  const [id, pick] = useState(data.loadout[0]),
+    w = gear[id],
+    equipped = data.loadout[w.slot] === id;
+  return (
+    <main className="arsenal sub">
+      <section>
+        <small>ARSENAL</small>
+        <h2>武器仓库</h2>
+        <div className="tabs">
+          {slots.map((s, i) => (
+            <button
+              key={s}
+              className={w.slot === i ? "active" : ""}
+              onClick={() => pick(data.loadout[i])}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+        <div className="items">
+          {gear
+            .filter((v) => v.slot === w.slot)
+            .map((v) => (
+              <button
+                className={id === v.id ? "active" : ""}
+                onClick={() => pick(v.id)}
+                key={v.id}
+              >
+                <span>
+                  {v.name} <em>{v.code}</em>
+                </span>
+                {data.loadout[v.slot] === v.id ? <Check /> : <ChevronRight />}
+              </button>
+            ))}
+        </div>
+      </section>
+      <section className="inspect">
+        <small>
+          {w.type}　/　{w.code}
+        </small>
+        <h2>{w.name}</h2>
+        <Preview id={id} />
+        <div className="rotate">
+          <Rotate3d size={16} /> 拖动旋转
+        </div>
+        <div className="stats">
+          {[
+            ["伤害", w.damage],
+            ["攻击间隔", w.delay + " s"],
+            w.cap ? ["容量", w.cap] : ["范围", w.range + " m"],
+          ].map(([k, v]) => (
+            <div key={k}>
+              {k}
+              <b>{v}</b>
+            </div>
+          ))}
+          <button
+            className="gold"
+            disabled={equipped}
+            onClick={() =>
+              set({
+                loadout: data.loadout.map((v, i) => (i === w.slot ? id : v)),
+              })
+            }
+          >
+            {equipped ? "已装备" : "装备"}
+          </button>
+        </div>
+      </section>
+    </main>
+  );
+}
+function Records({ data }) {
+  const r = data.records;
+  return (
+    <main className="records sub">
+      <small>COMBAT RECORD</small>
+      <h2>生涯战绩</h2>
+      <div className="stats">
+        {[
+          ["累计经验", data.xp],
+          ["近期对局", r.length],
+          ["胜场", r.filter((a) => a.win).length],
+          ["击杀", r.reduce((x, a) => x + a.k, 0)],
+        ].map(([k, v]) => (
+          <div key={k}>
+            {k}
+            <b>{v}</b>
+          </div>
+        ))}
+      </div>
+      <h3>最近 20 场</h3>
+      {!r.length ? (
+        <p>完成一场对战后，战绩会显示在这里。</p>
+      ) : (
+        r.map((a, i) => (
+          <div key={i} className="line">
+            <b>{a.win === null ? "平局" : a.win ? "胜利" : "失败"}</b>
+            <span>{modes[a.mode].title}</span>
+            <span>{maps[a.map]}</span>
+            <span>
+              {a.k} 击杀 / {a.d} 阵亡
+            </span>
+            <span>{a.seconds}s</span>
+            <span>{a.date}</span>
+          </div>
+        ))
+      )}
+    </main>
+  );
+}
+function Popup({ type, close, data, set }) {
+  const [name, edit] = useState(data.name);
+  const choices = (title, key, values) => (
+    <div className="option">
+      <b>{title}</b>
+      <div className="tabs">
+        {values.map((s, i) => (
+          <button
+            className={data[key] === i ? "active" : ""}
+            onClick={() => set({ [key]: i })}
+            key={i}
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+  return (
+    <div
+      className="overlay"
+      onMouseDown={(e) => e.target === e.currentTarget && close()}
+    >
+      <section className="dialog" role="dialog" aria-label={type}>
+        <button className="close" title="关闭" onClick={close}>
+          <X />
+        </button>
+        <h2>{type}</h2>
+        {type === "对战配置" ? (
+          <>
+            <div className="choices">
+              {maps.map((s, i) => (
+                <button
+                  className={data.map === i ? "active" : ""}
+                  key={s}
+                  style={{ backgroundImage: "url(./map" + i + ".webp)" }}
+                  onClick={() => set({ map: i })}
+                >
+                  <b>{s}</b>
+                </button>
+              ))}
+            </div>
+            {choices("人机难度", "level", levels)}
+          </>
+        ) : type === "操作指南" ? (
+          <>
+            <p>
+              电脑使用鼠标转向，按住左键连续攻击，右键瞄准。若浏览器未锁定指针，按住鼠标拖动转向。
+            </p>
+            <p>
+              WASD 移动　Shift 冲刺　空格 跳跃　R 换弹
+              <br />1 / 2 / 3 切换武器　Tab 查看战绩　Esc 或 P 暂停
+            </p>
+            <p>
+              手机推荐横屏。左侧滑动移动，右侧滑动转向，长按准星攻击。小地图上黄色箭头代表自己，蓝点是队友，红点或绿点是敌人。
+            </p>
+          </>
+        ) : (
+          <>
+            <label className="option">
+              <b>玩家代号</b>
+              <input
+                value={name}
+                maxLength="10"
+                onChange={(e) => edit(e.target.value)}
+              />
+            </label>
+            {choices("画面质量", "quality", ["流畅", "高清"])}
+            <label className="option">
+              <b>视角灵敏度</b>
+              <input
+                type="range"
+                min=".3"
+                max="2.5"
+                step=".1"
+                value={data.sens}
+                onChange={(e) => set({ sens: +e.target.value })}
+              />
+              {data.sens.toFixed(1)}
+            </label>
+            <div className="option">
+              <b>游戏音效</b>
+              <button onClick={() => set({ volume: !data.volume })}>
+                {data.volume ? "开启" : "关闭"}
+              </button>
+            </div>
+          </>
+        )}
+        <button
+          className="gold finish"
+          onClick={() => {
+            if (name.trim()) set({ name: name.trim() });
+            close();
+          }}
+        >
+          确定
+        </button>
+      </section>
+    </div>
+  );
+}
+function App() {
+  const [data, change] = useState(read),
+    [tab, go] = useState(0),
+    [popup, open] = useState(""),
+    [match, start] = useState(0),
+    [full, toggle] = useState(false),
+    [message, notify] = useState("");
+  const set = (v) => change((prev) => ({ ...prev, ...v })),
+    m = modes[data.mode];
+  useEffect(() => {
+    try {
+      localStorage.setItem(storage, JSON.stringify(data));
+    } catch {
+      notify("浏览器未允许本地存储，进度仅在本次有效");
+    }
+  }, [data]);
+  useEffect(() => {
+    const key = (e) => {
+      if (e.key === "Escape") open("");
+    };
+    const fs = () => toggle(!!document.fullscreenElement);
+    document.addEventListener("keydown", key);
+    document.addEventListener("fullscreenchange", fs);
+    return () => {
+      document.removeEventListener("keydown", key);
+      document.removeEventListener("fullscreenchange", fs);
+    };
+  }, []);
+  useEffect(() => {
+    if (message) {
+      const t = setTimeout(() => notify(""), 3200);
+      return () => clearTimeout(t);
+    }
+  }, [message]);
+  const save = (r) =>
+    set({
+      records: [r, ...data.records].slice(0, 20),
+      xp: data.xp + 10 * r.k + (r.win ? 100 : 30),
+    });
+  async function fullscreen() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      notify("此浏览器暂不支持全屏");
+    }
+  }
+  if (match)
+    return (
+      <Battle
+        key={match}
+        options={data}
+        save={save}
+        replay={() => start(match + 1)}
+        exit={() => start(0)}
+      />
+    );
+  return (
+    <div
+      className={"shell page" + tab}
+      onClickCapture={(e) => {
+        if (e.target.closest("button")) tone("ui", data.volume);
+      }}
+    >
+      <header>
+        <button className="brand" onClick={() => go(0)}>
+          <img src="./mark.svg" />
+          <div>
+            裂隙前线<small>RIFTLINE</small>
+          </div>
+        </button>
+        <nav>
+          {["对战大厅", "武器仓库", "生涯战绩"].map((label, i) => {
+            const Icon = [Gamepad2, Box, ChartNoAxesColumn][i];
+            return (
+              <button
+                key={i}
+                className={tab === i ? "selected" : ""}
+                onClick={() => go(i)}
+              >
+                <Icon />
+                {label}
+              </button>
+            );
+          })}
+        </nav>
+        <aside>
+          <button title="操作指南" onClick={() => open("操作指南")}>
+            <Keyboard />
+          </button>
+          <button
+            title={data.volume ? "静音" : "开启音效"}
+            onClick={() => set({ volume: !data.volume })}
+          >
+            {data.volume ? <Volume2 /> : <VolumeX />}
+          </button>
+          <button title={full ? "退出全屏" : "全屏"} onClick={fullscreen}>
+            {full ? <Minimize /> : <Maximize />}
+          </button>
+          <button title="游戏设置" onClick={() => open("游戏设置")}>
+            <Settings />
+          </button>
+        </aside>
+      </header>
+      {tab === 0 ? (
+        <main className="lobby">
+          <button className="profile" onClick={() => open("游戏设置")}>
+            <i />
+            <div>
+              <strong>
+                {data.name}
+                <Pencil size={12} />
+              </strong>
+              <span>
+                <Medal size={15} /> LV.{Math.floor(data.xp / 300) + 1}
+                <u>
+                  <b
+                    style={{ width: Math.max(3, (data.xp % 300) / 3) + "%" }}
+                  />
+                </u>
+              </span>
+            </div>
+          </button>
+          <section className="intro" key={data.mode}>
+            <small>
+              <i />
+              {m.en}
+            </small>
+            <h1>{m.title}</h1>
+            <div className="facts">
+              <span>
+                <Users />
+                {m.size}
+              </span>
+              <span>
+                <Target />
+                {m.goal}
+              </span>
+              <span>
+                <Timer />
+                {data.mode === 2 ? "不限时" : "3 分钟"}
+              </span>
+            </div>
+            <p>{m.desc}</p>
+          </section>
+          <section className="dock">
+            <div className="modes">
+              {modes.map((mode, i) => {
+                const Icon = [Swords, Crosshair, Biohazard][i];
+                return (
+                  <button
+                    key={i}
+                    aria-pressed={i === data.mode}
+                    style={{ backgroundImage: "url(./m" + i + ".webp)" }}
+                    onClick={() => set({ mode: i })}
+                  >
+                    <span>
+                      <Icon />
+                      {mode.title}
+                    </span>
+                    {i === data.mode && (
+                      <i>
+                        <Check size={15} strokeWidth={3.3} />
+                      </i>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="launch">
+              <button
+                className="map"
+                title="对战配置"
+                onClick={() => open("对战配置")}
+              >
+                <MapPin size={18} />
+                {maps[data.map]}
+                <em />
+                {levels[data.level]}
+                <SlidersHorizontal size={18} />
+              </button>
+              <button className="gold play" onClick={() => start(1)}>
+                开始游戏
+                <ChevronsRight size={36} strokeWidth={3} />
+              </button>
+            </div>
+          </section>
+          <footer>
+            <span>
+              <Activity size={15} /> 单机人机对战
+            </span>
+            <button onClick={() => go(1)}>
+              <Shield size={15} /> 当前装备　
+              {data.loadout.map((i) => gear[i].name).join("  /  ")}{" "}
+              <ChevronRight size={15} />
+            </button>
+          </footer>
+        </main>
+      ) : tab === 1 ? (
+        <Arsenal data={data} set={set} />
+      ) : (
+        <Records data={data} />
+      )}
+      {popup && (
+        <Popup type={popup} data={data} set={set} close={() => open("")} />
+      )}
+      {message && <div className="toast">{message}</div>}
+    </div>
+  );
+}
+createRoot(document.querySelector("#root")).render(<App />);
