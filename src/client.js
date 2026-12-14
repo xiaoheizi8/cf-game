@@ -1,7 +1,10 @@
+import { gear } from "./game";
 // Only the camera is local. All position, combat and pickup decisions come from the room.
 export function bindRoom(link, game) {
   let pendingLoad = false,
     tap = false,
+    heavy = false,
+    pack = game.pack,
     transform = false,
     skill = false,
     nextSend = 0,
@@ -32,7 +35,13 @@ export function bindRoom(link, game) {
           return a;
         }),
     ];
+    if (game.pack !== s.pack) {
+      game.pack = s.pack;
+      game.kit = game.packs[s.pack].map((i) => gear[i]);
+      game.aim = false;
+    }
     Object.assign(game, {
+      charge: s.charge,
       time: s.time,
       clock: s.clock,
       drops: s.drops,
@@ -53,6 +62,20 @@ export function bindRoom(link, game) {
       game.finish(s.personal);
     }
   }
+  game.changePack = (index) => {
+    if (game.canPack) {
+      pack = index;
+      chosen = 0;
+      nextSend = 0;
+      game.aim = false;
+    }
+  };
+  game.heavy = () => {
+    if (!game.gun.cap) {
+      heavy = true;
+      nextSend = 0;
+    }
+  };
   game.switch = (s) => {
     if (!game.me.team && !game.me.hunter) {
       chosen = s;
@@ -89,10 +112,12 @@ export function bindRoom(link, game) {
       aim: game.aim,
       load: pendingLoad,
       tap,
+      heavy,
+      pack,
       transform,
       skill,
     });
-    pendingLoad = tap = transform = skill = false;
+    pendingLoad = heavy = tap = transform = skill = false;
   }
   game.step = (dt, state) => {
     send(performance.now(), state);
@@ -104,7 +129,7 @@ export function bindRoom(link, game) {
       }
   };
   game.idle = () => {
-    tap = transform = skill = false;
+    heavy = tap = transform = skill = false;
     send(0, {}, true);
   };
   link.receive = receive;

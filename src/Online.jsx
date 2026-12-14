@@ -1,14 +1,16 @@
 import React, { useEffect, useState, useRef } from "react";
 import { Users, Copy, Check, X, Radio, ChevronRight } from "lucide-react";
 import Battle from "./Battle";
+import { tempos } from "./rules";
 import { maps, supplies } from "./game";
 import "./online.css";
-export function Online({ data, exit, save }) {
+export function Online({ data, exit, save, quick, set }) {
   const [room, setRoom] = useState(null),
     [match, play] = useState(null),
     [error, warn] = useState(""),
     [code, edit] = useState(""),
     [busy, wait] = useState(false),
+    [fill, chooseFill] = useState(true),
     [copied, copy] = useState(false);
   const socket = useRef(),
     timer = useRef();
@@ -24,7 +26,10 @@ export function Online({ data, exit, save }) {
     },
     [],
   );
-  function connect(op) {
+  useEffect(() => {
+    if (quick) connect("create", true);
+  }, []);
+  function connect(op, auto = false) {
     if (busy) return;
     const ws = new WebSocket(
       (location.protocol === "https:" ? "wss://" : "ws://") +
@@ -41,6 +46,11 @@ export function Online({ data, exit, save }) {
         op,
         code,
         map: data.map,
+        size: data.size,
+        fill,
+        tempo: data.tempo,
+        packs: data.packs,
+        pack: data.pack,
         loadout: data.loadout,
         name: data.name,
         touch: navigator.maxTouchPoints > 0,
@@ -60,6 +70,10 @@ export function Online({ data, exit, save }) {
       if (m.op === "room") {
         link ??= { id: m.id, map: m.map, code: m.code, send };
         setRoom(m);
+        if (auto) {
+          auto = false;
+          send({ op: "start" });
+        }
         warn("");
       }
       if (m.op === "start") {
@@ -95,7 +109,9 @@ export function Online({ data, exit, save }) {
     );
   const host = room?.id === room?.host;
   const canStart =
-    room && room.members.length >= 2 && room.members.every((c) => c.ready);
+    room &&
+    (room.fill || room.members.length === room.size) &&
+    room.members.every((c) => c.ready);
   return (
     <div className="overlay roomScene">
       <section className="dialog room" role="dialog" aria-label="多人生化">
@@ -103,20 +119,65 @@ export function Online({ data, exit, save }) {
           <X />
         </button>
         <small>
-          <Radio size={16} /> OUTBREAK　/　2–8 人
+          <Radio size={16} /> OUTBREAK　/　{room?.size || data.size} 人
         </small>
         <h2>多人生化</h2>
         {!room ? (
           <>
             <p>
-              6 秒后选出感染源。人类坚持 100
-              秒获胜，被击倒后转为感染者。感染者可重生，感染所有人即可获胜。
+              全员人类开局，准备 20 秒后随机选出 {data.size / 8}{" "}
+              名母体。人类坚持 100 秒获胜。
             </p>
+            <div className="roomOptions">
+              <div className="tabs">
+                {[16, 32].map((n) => (
+                  <button
+                    key={n}
+                    className={data.size === n ? "active" : ""}
+                    onClick={() => set({ size: n })}
+                  >
+                    {n} 人
+                  </button>
+                ))}
+              </div>
+              <div className="tabs">
+                <button
+                  className={fill ? "active" : ""}
+                  onClick={() => chooseFill(true)}
+                >
+                  人机补齐
+                </button>
+                <button
+                  className={!fill ? "active" : ""}
+                  onClick={() => chooseFill(false)}
+                >
+                  纯真人
+                </button>
+              </div>
+            </div>
+            {fill ? (
+              <div className="tempo">
+                移动频率
+                <div className="tabs">
+                  {tempos.map((s, i) => (
+                    <button
+                      key={s}
+                      className={data.tempo === i ? "active" : ""}
+                      onClick={() => set({ tempo: i })}
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="tip">等待 {data.size} 名真人全部入场后开局。</p>
+            )}
             <details className="guide">
               <summary>变身与技能　·　F / E</summary>
               <p>
-                感染开始 15 秒后，最后 1 名人类可按 F 变身。6 人以上房间为最后 2
-                人。剩余 25
+                感染开始 15 秒后，16 人场最后 2 人、32 人场最后 4 人可按 F
+                变身。剩余 25
                 秒时所有幸存者都可变身。猎手击倒最后一名站立的感染者即可提前获胜。
               </p>
               <p>
@@ -125,7 +186,7 @@ export function Online({ data, exit, save }) {
               </p>
             </details>
             <p className="tip">
-              人类方胜利时，幸存者记胜。感染方胜利时，初始感染者和成功感染过其他人的玩家记胜。
+              人类方胜利时，幸存者记胜。感染方胜利时，母体和成功感染过其他人的玩家记胜。
             </p>
             <div className="lootKey">
               {supplies.map((s) => (
@@ -186,20 +247,25 @@ export function Online({ data, exit, save }) {
             </div>
             <div className="roster">
               <Users size={16} />
-              {room.members.length} / 8　·　{maps[room.map]}
+              {room.members.length} / {room.size}　·　{maps[room.map]}　·　
+              {room.fill
+                ? "人机补齐 " + (room.size - room.members.length)
+                : "纯真人"}
             </div>
-            {room.members.map((m) => (
-              <div className="member" key={m.id}>
-                <b>
-                  {m.name}
-                  {m.id === room.id ? "（我）" : ""}
-                </b>
-                <span>
-                  {m.id === room.host ? "房主　" : ""}
-                  {m.ready ? "已准备" : "结算中"}
-                </span>
-              </div>
-            ))}
+            <div className="members">
+              {room.members.map((m) => (
+                <div className="member" key={m.id}>
+                  <b>
+                    {m.name}
+                    {m.id === room.id ? "（我）" : ""}
+                  </b>
+                  <span>
+                    {m.id === room.host ? "房主　" : ""}
+                    {m.ready ? "已准备" : "结算中"}
+                  </span>
+                </div>
+              ))}
+            </div>
             {host ? (
               <button
                 className="gold finish"
@@ -208,7 +274,7 @@ export function Online({ data, exit, save }) {
               >
                 {canStart
                   ? "开始对局"
-                  : room.members.length < 2
+                  : room.members.length < room.size && !room.fill
                     ? "等待好友加入"
                     : "等待全员准备"}
               </button>

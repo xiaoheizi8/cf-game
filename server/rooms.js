@@ -1,4 +1,5 @@
 import { WebSocketServer, WebSocket } from "ws";
+import { fillRoster } from "./director.js";
 import { randomInt } from "node:crypto";
 import { Infection, validKit } from "./infection.js";
 import { initial, maps } from "../src/game.js";
@@ -34,6 +35,9 @@ export function attachRooms(server) {
         op: "room",
         code: r.code,
         map: r.map,
+        size: r.size,
+        fill: r.fill,
+        tempo: r.tempo,
         id,
         host: members[0].id,
         members,
@@ -79,6 +83,9 @@ export function attachRooms(server) {
           while (rooms.has(code));
           room = {
             code,
+            size: m.size === 32 ? 32 : 16,
+            fill: m.fill !== false,
+            tempo: [0, 1, 2].includes(m.tempo) ? m.tempo : 1,
             map: Number.isInteger(m.map) && maps[m.map] ? m.map : 0,
             clients: new Map(),
           };
@@ -87,7 +94,7 @@ export function attachRooms(server) {
           const found = rooms.get(m.code);
           if (!found) return fail("房间不存在，请核对房间号");
           if (found.match) return fail("本局已开始，请等待下一局");
-          if (found.clients.size >= 8) return fail("房间已满");
+          if (found.clients.size >= found.size) return fail("房间已满");
           room = found;
         }
         id = 0;
@@ -98,6 +105,14 @@ export function attachRooms(server) {
         while (used.includes(name)) name += "#" + (id + 1);
         const profile = {
           name,
+          tempo: room.tempo,
+          packs:
+            Array.isArray(m.packs) &&
+            m.packs.length === 3 &&
+            m.packs.every(validKit)
+              ? m.packs
+              : initial.packs,
+          pack: [0, 1, 2].includes(m.pack) ? m.pack : 0,
           loadout: validKit(m.loadout) ? m.loadout : initial.loadout,
           touch: !!m.touch,
         };
@@ -114,11 +129,12 @@ export function attachRooms(server) {
       }
       if (m.op !== "start" || id !== room.clients.keys().next().value) return;
       if (
-        room.clients.size < 2 ||
+        (!room.fill && room.clients.size < room.size) ||
         [...room.clients.values()].some((c) => !c.ready)
       )
-        return fail("至少两人且全员准备后才能开始");
+        return fail("纯真人房间需满员，所有玩家准备后才能开始");
       const roster = new Map([...room.clients].map(([k, c]) => [k, c.profile]));
+      if (room.fill) fillRoster(roster, room.size, room.tempo);
       room.match = new Infection(roster, room.map);
       for (const [uid, c] of room.clients)
         send(c.ws, { op: "start", state: room.match.snapshot(uid) });
@@ -132,7 +148,7 @@ export function attachRooms(server) {
       }
       if (room.match) {
         room.match.leave(id);
-        if (room.clients.size === 1 && room.match.winner == null)
+        if (room.match.units.length === 1 && room.match.winner == null)
           room.match.winner = room.match.units[0].team;
         if (room.match.winner != null) finish(room);
       } else lobby(room);

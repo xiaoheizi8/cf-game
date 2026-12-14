@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { CombatHud, Vital, Skills, feedback } from "./CombatHud";
 import { roleName } from "./combat";
+import { PREP, heavyStats } from "./rules";
 import { bindRoom } from "./client";
 import { Match, clamp, modes, maps, supplies } from "./game";
 import { arena } from "./view";
@@ -24,6 +25,8 @@ export function tone(name, enabled = true) {
     rush: [90, 0.38, 0.095],
     alarm: [325, 0.35, 0.12],
     evolve: [564, 0.45, 0.1],
+    wind: [382, 0.3, 0.05],
+    smash: [81, 0.3, 0.14],
     shot: [146, 0.105, 0.105],
     slice: [420, 0.13, 0.052],
     load: [590, 0.2, 0.035],
@@ -144,13 +147,19 @@ function Hud({ g, input }) {
                 : g.score[0]}
         </b>
         <span>
-          {net ? "人类 / 感染者" : modes[g.opts.mode].title}
+          {net
+            ? t < PREP
+              ? "全员人类"
+              : "人类 / 感染者"
+            : modes[g.opts.mode].title}
           <strong>
-            {g.bio && !net
-              ? "波次  /  剩余"
-              : fmt(Math.floor(g.time / 60)) +
-                ":" +
-                fmt(Math.floor(g.time % 60))}
+            {net && t < PREP
+              ? "准备阶段"
+              : g.bio && !net
+                ? "波次  /  剩余"
+                : fmt(Math.floor(g.time / 60)) +
+                  ":" +
+                  fmt(Math.floor(g.time % 60))}
           </strong>
         </span>
         <b>
@@ -203,11 +212,21 @@ function Hud({ g, input }) {
       {g.damage > t && <div className="red" />}
       <CombatHud g={g} />
       <Vital g={g} />
+      {g.charge > 0 && (
+        <div className="powering">
+          重刀蓄力
+          <i
+            style={{ width: (1 - g.charge / heavyStats(w).windup) * 100 + "%" }}
+          />
+        </div>
+      )}
+      {p.smash > t && <div key={p.smash} className="sweep smash" />}
       <div className="ammo">
         <strong>
           {w.name} · {w.code}
         </strong>
-        <b>{w.cap ? g.ammo[g.slot] : "∞"}</b> {w.cap ? "/ " + w.cap : "近战"}
+        <b>{w.cap ? g.ammo[g.slot] : "∞"}</b>{" "}
+        {w.cap ? "/ " + w.cap : g.opts.touch ? "近战" : "右键重刀"}
       </div>
       {!p.dead && (
         <>
@@ -236,30 +255,39 @@ function Hud({ g, input }) {
         </>
       )}
       <div className="centerMsg">
-        {net && t < 6
-          ? "感染源选定倒计时 " + Math.ceil(6 - t)
-          : net && g.changed > t
-            ? "已感染 · 追击人类"
-            : net && t < 8.5
-              ? "人类 · 坚持到倒计时结束"
-              : p.dead
-                ? "已阵亡 · " + Math.ceil(p.dead) + " 秒后重生"
-                : g.intermission
-                  ? "区域安全 · 下一波 " + Math.ceil(g.intermission)
-                  : !net && g.bio && g.waveTime > t
-                    ? "第 " + g.wave + " 波"
-                    : t < 3
-                      ? modes[g.opts.mode].goal
-                      : ""}
+        {net && t < PREP ? (
+          <span className="count">
+            母体出现倒计时 <b>{Math.ceil(PREP - t)}</b>
+          </span>
+        ) : net && g.changed > t ? (
+          p.carrier ? (
+            "你是母体 · 追击人类"
+          ) : (
+            "已感染 · 追击人类"
+          )
+        ) : net && t < PREP + 2.5 ? (
+          "人类 · 坚持到倒计时结束"
+        ) : p.dead ? (
+          "已阵亡 · " + Math.ceil(p.dead) + " 秒后重生"
+        ) : g.intermission ? (
+          "区域安全 · 下一波 " + Math.ceil(g.intermission)
+        ) : !net && g.bio && g.waveTime > t ? (
+          "第 " + g.wave + " 波"
+        ) : t < 3 ? (
+          modes[g.opts.mode].goal
+        ) : (
+          ""
+        )}
       </div>
       {!!input.board && (
-        <div className="board">
+        <div className={"board " + (net ? "bigBoard" : "")}>
           <h3>对局统计</h3>
           {[...g.all]
             .sort((a, b) => b.k - a.k)
             .map((a) => (
               <p key={a.id} style={{ color: a.team ? "#ff9782" : "#81d9ff" }}>
                 {a.name}
+                {a === p ? " (我)" : ""}
                 <span>
                   {a.k} 击杀　{a.d} 阵亡
                 </span>
@@ -269,8 +297,8 @@ function Hud({ g, input }) {
       )}
       {!g.opts.touch && t < (g.bio ? 5 : 9) && (
         <div className="hint">
-          WASD 移动　空格 跳跃　左键 攻击　右键 瞄准　R 换弹　1–3 切换　Tab
-          战绩　Esc {net ? "菜单" : "暂停"}
+          WASD 移动　空格 跳跃　左键 攻击　右键 瞄准或重刀　R 换弹　1–3
+          切换　Tab 战绩　Esc {net ? "菜单" : "暂停"}
         </div>
       )}
     </div>
@@ -359,6 +387,8 @@ export default function Battle({ options, exit, save, replay, link }) {
       game.pitch = clamp(game.pitch - y * s, -1.15, 1.15);
     }
     function action(k) {
+      if (k === "KeyB") game.changePack((game.pack + 1) % 3);
+      if (k === "KeyV") game.heavy();
       if (k === "KeyF") game.transform();
       if (k === "KeyE") game.ability();
       if (k === "KeyR") game.load();
@@ -400,7 +430,10 @@ export default function Battle({ options, exit, save, replay, link }) {
           input.fire = true;
           game.fire();
         }
-        if (e.button === 2) game.aim = !!game.gun.cap;
+        if (e.button === 2) {
+          if (game.gun.cap) game.aim = true;
+          else game.heavy();
+        }
         return;
       }
       c.setPointerCapture(e.pointerId);
@@ -493,6 +526,12 @@ export default function Battle({ options, exit, save, replay, link }) {
         <>
           <Hud g={g} input={input} />
           <Skills g={g} />
+          {g.canPack && (
+            <button className="swapBag" onClick={() => action("KeyB")}>
+              {!touch && <kbd>B</kbd>}背包 {g.pack + 1}　⇄　
+              {Math.ceil(g.packUntil - g.clock)}s
+            </button>
+          )}
           <button
             className="pause"
             title={link ? "对局菜单" : "暂停"}
@@ -517,6 +556,14 @@ export default function Battle({ options, exit, save, replay, link }) {
               <button className="shoot" {...press("fire")}>
                 <Crosshair size={34} />
               </button>
+              {!g.gun.cap && (
+                <button
+                  className="strongHit"
+                  onPointerDown={() => action("KeyV")}
+                >
+                  重刀
+                </button>
+              )}
               <button {...press("jump")}>
                 <ArrowUp />
               </button>
@@ -526,9 +573,11 @@ export default function Battle({ options, exit, save, replay, link }) {
                     <RefreshCw />
                   </button>
                   <button onClick={() => action("KeyQ")}>切换</button>
-                  <button onClick={() => (g.aim = g.gun.cap && !g.aim)}>
-                    <Scan />
-                  </button>
+                  {!!g.gun.cap && (
+                    <button onClick={() => (g.aim = !g.aim)}>
+                      <Scan />
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -585,6 +634,8 @@ export default function Battle({ options, exit, save, replay, link }) {
                 )}
                 {link &&
                   "联机对局不会暂停。人类靠近菱形补给箱即可拾取，感染者使用裂变爪。"}
+                B 切换背包，右键或 V 使用重刀。
+                <br />
                 {touch
                   ? "左侧滑动移动，右侧滑动转向。长按准星攻击。"
                   : "WASD 移动，Shift 冲刺，空格跳跃，鼠标左键攻击，右键瞄准，R 换弹，数字键 1–3 切换武器。未锁定鼠标时可按住鼠标拖动转向。"}

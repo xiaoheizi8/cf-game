@@ -10,7 +10,7 @@ function room(n = 2) {
     0,
     () => 0,
   );
-  step(m, 8);
+  step(m, 22);
   return m;
 }
 function step(m, seconds) {

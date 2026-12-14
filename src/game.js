@@ -1,3 +1,4 @@
+import { PREP, pace, heavyStats, defaults } from "./rules.js";
 import { activate, cast, edge, strike, vitals, recordKill } from "./combat.js";
 export const modes = [
   {
@@ -17,9 +18,9 @@ export const modes = [
   {
     title: "生化模式",
     en: "OUTBREAK",
-    size: "单人生存",
-    goal: "3 波入侵",
-    desc: "抵御三波入侵，累计击杀 6 名感染者后可变身裂隙猎手。",
+    size: "16 / 32 人",
+    goal: "20 秒准备",
+    desc: "全员以人类身份入场。20 秒后随机出现母体，幸存者坚持 100 秒获胜。",
   },
 ];
 export const maps = ["雾港码头", "赤沙工厂", "零号实验场"];
@@ -78,6 +79,10 @@ export const initial = {
   sens: 1,
   volume: true,
   loadout: [0, 3, 5],
+  packs: defaults,
+  pack: 0,
+  tempo: 1,
+  size: 16,
   records: [],
   xp: 0,
   quality: 1,
@@ -112,7 +117,7 @@ export const layout = (i) =>
   ]);
 export const clamp = (x, a, b) => Math.max(a, Math.min(x, b));
 export const dist = (a, b) => Math.hypot(b.x - a.x, b.z - a.z);
-const free = (a, boxes) =>
+export const free = (a, boxes) =>
   Math.max(Math.abs(a.x), Math.abs(a.z)) < 17.55 &&
   !boxes.some(
     (b) =>
@@ -184,7 +189,7 @@ export class Match {
     this.opts = opts;
     this.emit = emit;
     this.boxes = layout(opts.map);
-    this.guide = graph(this.boxes);
+    this.guide = opts.navigation || graph(this.boxes);
     this.bio = opts.mode === 2;
     this.ffa = opts.mode === 1;
     this.wave = 0;
@@ -200,7 +205,13 @@ export class Match {
     this.jump = 0;
     this.vy = 0;
     this.aim = false;
-    this.kit = opts.loadout.map((i) => gear[i]);
+    this.pack = opts.pack ?? 0;
+    this.packs = (opts.packs || defaults).map((kit, i) =>
+      i === this.pack ? opts.loadout : kit,
+    );
+    this.kit = this.packs[this.pack].map((id) => gear[id]);
+    this.charge = 0;
+    this.packUntil = opts.online ? PREP : 8;
     this.drops = newDrops();
     this.me = this.add(0);
     if (opts.online) return;
@@ -280,6 +291,8 @@ export class Match {
     });
     a.slow = a.power = a.energy = 0;
     if (!a.id) {
+      this.charge = 0;
+      this.packUntil = this.opts.online ? PREP : this.clock + (first ? 8 : 5);
       this.ammo = this.kit.map((w) => w.cap);
       this.reload = this.pitch = this.jump = this.vy = 0;
       this.aim = false;
@@ -300,6 +313,47 @@ export class Match {
   ability() {
     return cast(this, clear, dist);
   }
+  get canPack() {
+    return (
+      !this.me.team &&
+      !this.me.hunter &&
+      !this.me.dead &&
+      !this.done &&
+      this.clock < this.packUntil
+    );
+  }
+  changePack(index) {
+    if (
+      !this.canPack ||
+      !Number.isInteger(index) ||
+      !this.packs[index] ||
+      index === this.pack
+    )
+      return false;
+    this.pack = index;
+    this.kit = this.packs[index].map((id) => gear[id]);
+    this.ammo = this.kit.map((w) => w.cap);
+    this.slot = 0;
+    this.aim = false;
+    this.reload = this.charge = 0;
+    this.cool = 0.22;
+    this.emit("switch");
+    return true;
+  }
+  heavy() {
+    if (
+      this.gun.cap ||
+      this.me.dead ||
+      this.done ||
+      this.charge ||
+      this.cool > 0 ||
+      (this.opts.online && this.clock < PREP)
+    )
+      return false;
+    this.charge = heavyStats(this.gun).windup;
+    this.emit("wind");
+    return true;
+  }
   get gun() {
     if (this.me.hunter) return edge;
     return this.opts.online && this.me.team ? claw : this.kit[this.slot];
@@ -310,6 +364,7 @@ export class Match {
       this.slot !== s &&
       !(this.opts.online && this.me.team)
     ) {
+      this.charge = 0;
       this.slot = s;
       this.aim = false;
       this.reload = 0;
@@ -325,7 +380,7 @@ export class Match {
   }
   collect() {
     const p = this.me;
-    if (p.dead || (this.opts.online && p.team)) return;
+    if (p.dead || (this.opts.online && (p.team || this.clock < PREP))) return;
     for (const drop of this.drops) {
       if (
         drop.ready > this.clock ||
@@ -400,18 +455,32 @@ export class Match {
     };
     this.emit("end", this.done);
   }
-  fire() {
-    if (this.cool > 0 || this.reload || this.me.dead || this.done) return;
+  fire(heavy = false) {
+    if (
+      this.charge ||
+      (this.opts.online && this.clock < PREP) ||
+      this.cool > 0 ||
+      this.reload ||
+      this.me.dead ||
+      this.done
+    )
+      return;
     const w = this.gun,
       p = this.me;
     if (w.cap && !this.ammo[this.slot]) return this.load();
     if (!(p.energy > this.clock)) this.ammo[this.slot] -= Number(!!w.cap);
-    this.cool = w.delay;
+    const hit = heavy ? heavyStats(w).damage : w.damage;
+    this.cool = heavy ? heavyStats(w).recovery : w.delay;
+    if (!this.opts.online) this.packUntil = 0;
+    if (heavy) {
+      p.smash = this.clock + 0.36;
+      this.emit("smash");
+    }
     p.shield = 0;
     if (p.hunter) p.slash = this.clock + 0.28;
     this.emit(w.cap ? "shot" : "slice");
     let target,
-      near = w.range,
+      near = w.range + (heavy ? 0.32 : 0),
       head = false;
     for (const b of this.all) {
       if (b.dead || b.team === p.team || b.shield > 0) continue;
@@ -435,11 +504,7 @@ export class Match {
       )
         continue;
       if (w.id === 10 || w === edge) {
-        this.hurt(
-          p,
-          b,
-          Math.round(w.damage * (p.power > this.clock ? 1.5 : 1)),
-        );
+        this.hurt(p, b, Math.round(hit * (p.power > this.clock ? 1.5 : 1)));
         continue;
       }
       target = b;
@@ -447,7 +512,7 @@ export class Match {
       head = y > 1.68 && !!w.cap;
     }
     if (target) {
-      const damage = Math.round(w.damage * (p.power > this.clock ? 1.5 : 1));
+      const damage = Math.round(hit * (p.power > this.clock ? 1.5 : 1));
       if (w.id === 9) target.slow = this.clock + 1.5;
       this.hurt(p, target, damage * (head ? 2 : 1), head);
       if (w.id === 8) {
@@ -472,10 +537,16 @@ export class Match {
   }
   bot(a, dt) {
     const lv = this.opts.level;
+    const tempo = pace(this.opts.tempo);
     a.wait -= dt;
     a.think -= dt;
     if (a.think <= 0 || a.target?.dead) {
-      a.think = 0.23 + Math.random() * 0.12;
+      a.think = (0.17 + 0.055 * (2 - lv) + Math.random() * 0.11) / tempo;
+      if (!(a.changeAt > this.clock)) {
+        a.changeAt = this.clock + (0.48 + Math.random() * 0.92) / tempo;
+        a.strafe = Math.random() < 0.18 ? 0 : Math.random() < 0.5 ? -1 : 1;
+        a.preferred = 4 + Math.random() * 5;
+      }
       let nearest = Infinity;
       for (const b of this.all) {
         if (b.team === a.team || b.dead) continue;
@@ -523,7 +594,8 @@ export class Match {
       dt *
       (a.slow > this.clock ? 0.65 : 1) *
       (this.bio ? 1.42 + 0.3 * this.wave + 0.36 * lv : 2.85) *
-      (a.runner ? 1.6 : a.boss ? 0.88 : 1);
+      (a.runner ? 1.6 : a.boss ? 0.88 : 1) *
+      Math.sqrt(tempo);
     if (a.boss) {
       if (a.windup) {
         if (this.clock < a.windup) return;
@@ -540,7 +612,7 @@ export class Match {
       }
     }
     const step =
-      goal !== b || !visible || d > (this.bio ? 1.2 : 7)
+      goal !== b || !visible || d > (this.bio ? 1.2 : a.preferred)
         ? Math.min(dist(a, goal), speed)
         : !this.bio && d < 3
           ? -speed * 0.72
@@ -552,7 +624,7 @@ export class Match {
           ? a.runner && d > 3 && d < 10
             ? (a.id === 3 ? 1 : -1) * speed * 0.36
             : 0
-          : Math.sin(this.clock * 2 + a.id) * speed * 0.7;
+          : a.strafe * speed * 0.78;
     let sx = 0,
       sz = 0;
     for (const other of this.all) {
@@ -641,6 +713,9 @@ export class Match {
     this.vy -= dt * 15;
     this.jump = Math.max(0, this.jump + this.vy * dt);
     this.collect();
-    if (input.fire) this.fire();
+    if (this.charge > 0) {
+      this.charge = Math.max(0, this.charge - dt);
+      if (!this.charge) this.fire(true);
+    } else if (input.fire) this.fire();
   }
 }

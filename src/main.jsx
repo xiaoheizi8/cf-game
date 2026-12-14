@@ -1,4 +1,6 @@
 import React, { useEffect, useState, useRef } from "react";
+import { defaults, tempos, heavyStats } from "./rules";
+import "./loadout.css";
 import Guide from "./Guide";
 import { createRoot } from "react-dom/client";
 import {
@@ -39,7 +41,10 @@ import "./combat.css";
 const storage = "riftline.v1";
 function read() {
   try {
-    return { ...initial, ...JSON.parse(localStorage.getItem(storage)) };
+    const saved = JSON.parse(localStorage.getItem(storage)) || {};
+    const active = { ...initial, ...saved };
+    if (!saved.packs) active.packs = [active.loadout, ...defaults.slice(1)];
+    return active;
   } catch {
     return initial;
   }
@@ -65,6 +70,23 @@ function Arsenal({ data, set }) {
       <section>
         <small>ARSENAL</small>
         <h2>武器仓库</h2>
+        <div className="bagTabs">
+          {data.packs.map((pack, i) => (
+            <button
+              key={i}
+              className={data.pack === i ? "current" : ""}
+              onClick={() => {
+                set({ pack: i, loadout: pack });
+                pick(pack[w.slot]);
+              }}
+            >
+              背包 {i + 1}
+            </button>
+          ))}
+        </div>
+        <div className="bagList">
+          {data.loadout.map((v) => gear[v].name).join("　/　")}
+        </div>
         <div className="tabs">
           {slots.map((s, i) => (
             <button
@@ -100,6 +122,12 @@ function Arsenal({ data, set }) {
         <h2>{w.name}</h2>
         <Preview id={id} />
         {effects[id] && <p className="effects">{effects[id]}</p>}
+        {!w.cap && (
+          <p className="effects">
+            重刀伤害 {heavyStats(w).damage}　蓄力{" "}
+            {heavyStats(w).windup.toFixed(2)} 秒
+          </p>
+        )}
         <div className="rotate">
           <Rotate3d size={16} /> 拖动旋转
         </div>
@@ -117,11 +145,17 @@ function Arsenal({ data, set }) {
           <button
             className="gold"
             disabled={equipped}
-            onClick={() =>
+            onClick={() => {
+              const loadout = data.loadout.map((v, i) =>
+                i === w.slot ? id : v,
+              );
               set({
-                loadout: data.loadout.map((v, i) => (i === w.slot ? id : v)),
-              })
-            }
+                loadout,
+                packs: data.packs.map((p, i) =>
+                  i === data.pack ? loadout : p,
+                ),
+              });
+            }}
           >
             {equipped ? "已装备" : "装备"}
           </button>
@@ -219,6 +253,7 @@ function Popup({ type, close, data, set }) {
               ))}
             </div>
             {choices("人机难度", "level", levels)}
+            {choices("移动频率", "tempo", tempos)}
           </>
         ) : type === "操作指南" ? (
           <>
@@ -228,6 +263,8 @@ function Popup({ type, close, data, set }) {
             <p>
               生化模式按 E 释放技能，按 F 变身，手机点击对应按钮。单人击杀 6
               个感染者后可变身。猎手双弧能同时击中多个目标，星潮可震退周围的感染者。
+              <br />
+              B 切换背包，近战时右键或 V 使用重刀。
               <br />
               WASD 移动　Shift 冲刺　空格 跳跃　R 换弹
               <br />1 / 2 / 3 切换武器　Tab 查看战绩　Esc 或 P 暂停
@@ -330,7 +367,15 @@ function App() {
     }
   }
   if (online)
-    return <Online data={data} save={save} exit={() => network(false)} />;
+    return (
+      <Online
+        quick={online === "quick"}
+        data={data}
+        set={set}
+        save={save}
+        exit={() => network(false)}
+      />
+    );
   if (match)
     return (
       <Battle
@@ -421,7 +466,7 @@ function App() {
             <div className="facts">
               <span>
                 <Users />
-                {m.size}
+                {data.mode === 2 ? data.size + " 人" : m.size}
               </span>
               <span>
                 <Target />
@@ -429,16 +474,28 @@ function App() {
               </span>
               <span>
                 <Timer />
-                {data.mode === 2 ? "不限时" : "3 分钟"}
+                {data.mode === 2 ? "100 秒生存" : "3 分钟"}
               </span>
             </div>
             <p>{m.desc}</p>
             {data.mode === 2 && (
-              <button className="guideBtn" onClick={() => open("生化手册")}>
-                <Biohazard size={17} />
-                生化手册
-                <ChevronRight size={15} />
-              </button>
+              <div className="outbreakChoices">
+                {[16, 32].map((n) => (
+                  <button
+                    key={n}
+                    aria-pressed={data.size === n}
+                    onClick={() => set({ size: n })}
+                  >
+                    {n} 人
+                  </button>
+                ))}
+                <button onClick={() => start(1)}>三波生存</button>
+                <button className="guideBtn" onClick={() => open("生化手册")}>
+                  <Biohazard size={17} />
+                  生化手册
+                  <ChevronRight size={15} />
+                </button>
+              </div>
             )}
           </section>
           <section className="dock">
@@ -477,18 +534,24 @@ function App() {
                 {levels[data.level]}
                 <SlidersHorizontal size={18} />
               </button>
-              <button className="gold play" onClick={() => start(1)}>
-                {data.mode === 2 ? "单人生存" : "开始游戏"}
+              <button
+                className="gold play"
+                onClick={() => (data.mode === 2 ? network("quick") : start(1))}
+              >
+                {data.mode === 2 ? "快速开局" : "开始游戏"}
                 <ChevronsRight size={36} strokeWidth={3} />
               </button>
             </div>
           </section>
           <footer>
             <span>
-              <Activity size={15} /> 单机人机对战
+              <Activity size={15} />{" "}
+              {data.mode === 2
+                ? "快速开局由人机补齐 · 好友组队选多人生化"
+                : "单机人机对战"}
             </span>
             <button onClick={() => go(1)}>
-              <Shield size={15} /> 当前装备　
+              <Shield size={15} /> 背包 {data.pack + 1}　
               {data.loadout.map((i) => gear[i].name).join("  /  ")}{" "}
               <ChevronRight size={15} />
             </button>

@@ -720,12 +720,12 @@ export function arena(canvas, game) {
   field(scene, game);
   const arms = new T.Scene(),
     eye = new T.PerspectiveCamera(65, 1, 0.01, 6);
-  const guns = [...game.kit, claw, edge].map(weapon);
+  const guns = new Map();
   const fx = effects(scene);
   const crates = game.drops.map(crate);
   scene.add(...crates);
   lights(arms);
-  arms.add(...guns);
+
   const flash = new T.Mesh(
     new T.OctahedronGeometry(0.092),
     new T.MeshBasicMaterial({ color: 0xffd355 }),
@@ -783,8 +783,19 @@ export function arena(canvas, game) {
       const bot = bots[key],
         label = bot.children[5];
       label.visible =
-        !!game.opts.online || a.boss || a.runner || a.hitUntil + 1.5 > t;
-      if (label.visible) label.userData.update(a);
+        (game.opts.online &&
+          (!a.bot ||
+            a.carrier ||
+            a.hunter ||
+            Math.hypot(a.x - p.x, a.z - p.z) < 8)) ||
+        a.boss ||
+        a.runner ||
+        a.hitUntil + 1.5 > t;
+      if (label.visible) {
+        label.userData.update(a);
+        const scale = Math.min(1, Math.hypot(a.x - p.x, a.z - p.z) / 5);
+        label.scale.set(1.55 * scale, 0.34 * scale, 1);
+      }
       if (a.boss) bot.scale.set(1.48, 1.08, 1.48);
       else if (a.carrier) bot.scale.set(1.15, 1, 1.15);
       bot.children[0].material.emissive.set(
@@ -805,9 +816,13 @@ export function arena(canvas, game) {
                       : 0,
       );
       bot.visible = !a.dead;
+      const moved = Math.hypot(bot.position.x - a.x, bot.position.z - a.z);
+      bot.userData.stride =
+        (bot.userData.stride || 0) + Math.min(0.6, moved) * 2.8;
       bot.position.set(a.x, a.jump || 0, a.z);
       bot.rotation.y = -a.yaw;
-      bot.children[1].rotation.x = Math.sin(t * 11 + i) * 0.47;
+      bot.children[1].rotation.x =
+        Math.sin(bot.userData.stride) * (moved > 0.001 ? 0.47 : 0.06);
       bot.children[2].rotation.x = -bot.children[1].rotation.x;
       bot.children[3].visible = !infected && a.flash > t;
       bot.children[0].position.y = bot.children[3].visible ? 0.045 : 0;
@@ -815,11 +830,22 @@ export function arena(canvas, game) {
     renderer.clear();
     renderer.render(scene, camera);
     if (p.dead || (game.aim && game.gun.id === 1)) return;
-    const held = game.gun === edge ? 4 : game.gun === claw ? 3 : game.slot;
-    guns.forEach((g, i) => (g.visible = i === held));
-    const gun = guns[held],
-      w = game.gun,
-      kick = Math.max(0, 1 - (w.delay - game.cool) / (w.cap ? 0.12 : w.delay));
+    const w = game.gun;
+    if (!guns.has(w.id)) {
+      const model = weapon(w);
+      guns.set(w.id, model);
+      arms.add(model);
+    }
+    guns.forEach((g, id) => (g.visible = id === w.id));
+    const gun = guns.get(w.id);
+    const smashing = p.smash > t && !w.cap;
+    const kick = smashing
+      ? (p.smash - t) / 0.36
+      : Math.max(
+          0,
+          1 -
+            (w.delay - Math.min(game.cool, w.delay)) / (w.cap ? 0.12 : w.delay),
+        );
     const load = game.reload ? Math.sin((Math.PI * game.reload) / w.load) : 0;
     const sway = Math.sin(t * 11) * (moving ? 0.014 : 0.002);
     const offset = Math.min(1, eye.aspect / 0.98);
@@ -854,12 +880,21 @@ export function arena(canvas, game) {
     } else {
       flash.visible = false;
       gun.position.set(
-        (0.27 - Math.sin(kick * Math.PI) * 0.47) * offset,
+        ((w.id === 10 || w.id === 6 ? 0.38 : 0.27) -
+          Math.sin(kick * Math.PI) * 0.47) *
+          offset,
         -0.24 + sway,
-        -0.48,
+        w.id === 10 ? -0.72 : w.id === 6 ? -0.63 : -0.48,
       );
       gun.rotation.set(0.77 - kick * 0.85, 0.42 + kick * 1.1, -0.54);
     }
+    if (game.charge) {
+      gun.rotation.z -= 0.5;
+      gun.rotation.x += 0.3;
+      gun.position.y += 0.065;
+      gun.material.emissive.set(0x704413);
+    } else if (!w.cap && w !== edge)
+      gun.material.emissive.set(smashing ? 0x995519 : 0);
     renderer.clearDepth();
     renderer.render(arms, eye);
   }

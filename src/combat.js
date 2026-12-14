@@ -1,3 +1,4 @@
+import { PREP, END, hunterLimit } from "./rules.js";
 // Combat rules shared by the offline simulation and the authoritative room.
 export const edge = {
   id: 12,
@@ -33,7 +34,7 @@ export const skills = {
 export const role = (p) =>
   p.team ? "infected" : p.hunter ? "hunter" : "human";
 export const roleName = (p) =>
-  p.team ? (p.carrier ? "感染源" : "感染者") : p.hunter ? "裂隙猎手" : "人类";
+  p.team ? (p.carrier ? "母体" : "感染者") : p.hunter ? "裂隙猎手" : "人类";
 export const skillFor = (p) => skills[role(p)];
 export function unlock(g) {
   const p = g.me;
@@ -41,14 +42,15 @@ export function unlock(g) {
   if (!g.opts.online) return !g.intermission && p.k >= 6;
   const left = g.all.filter((a) => !a.team).length;
   return (
-    g.clock >= 21 && (left <= (g.all.length >= 6 ? 2 : 1) || g.clock >= 81)
+    g.clock >= PREP + 15 &&
+    (left <= hunterLimit(g.all.length) || g.clock >= END - 25)
   );
 }
 export function activate(g) {
   const p = g.me;
   if (!unlock(g)) return false;
   const enemies = g.opts.online ? g.all.filter((a) => a.team).length : 3;
-  const hp = 220 + 25 * enemies;
+  const hp = 220 + 25 * Math.min(15, enemies);
   Object.assign(p, {
     hunter: true,
     hp,
@@ -61,6 +63,7 @@ export function activate(g) {
     skillAt: 0,
     awakening: g.clock + 1.4,
   });
+  g.charge = 0;
   g.reload = 0;
   g.cool = 0;
   g.aim = false;
@@ -74,7 +77,7 @@ export function skillReady(g) {
     !p.dead &&
     !g.done &&
     !g.intermission &&
-    (!g.opts.online || g.clock >= 6) &&
+    (!g.opts.online || g.clock >= PREP) &&
     !(p.skillAt > g.clock) &&
     (!p.team || p.hp > 25)
   );

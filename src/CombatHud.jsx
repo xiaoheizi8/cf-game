@@ -1,3 +1,4 @@
+import { PREP, hunterLimit } from "./rules";
 import React from "react";
 import { Shield, Zap, Orbit, ChevronsUp, Activity } from "lucide-react";
 import { skillFor, skillReady, unlock, roleName } from "./combat";
@@ -32,10 +33,10 @@ export function Skills({ g }) {
   const cooldown = Math.max(0, Math.ceil((p.skillAt || 0) - t));
   const mobile = g.opts.touch;
   let hint = g.opts.online
-    ? t < 6
+    ? t < PREP
       ? "准备阶段"
-      : t < 21
-        ? "觉醒倒计时 " + Math.ceil(21 - t) + "s"
+      : t < PREP + 15
+        ? "觉醒倒计时 " + Math.ceil(PREP + 15 - t) + "s"
         : "残局或剩余 25 秒觉醒"
     : "猎手进度 " + Math.min(p.k, 6) + " / 6";
   if (p.team)
@@ -45,9 +46,9 @@ export function Skills({ g }) {
     g.opts.online &&
     !p.team &&
     !p.hunter &&
-    t >= 6 &&
-    t < 21 &&
-    g.all.filter((a) => !a.team).length > (g.all.length >= 6 ? 2 : 1)
+    t >= PREP &&
+    t < PREP + 15 &&
+    g.all.filter((a) => !a.team).length > hunterLimit(g.all.length)
   )
     hint = "末位幸存者可觉醒";
   if (p.hunter) hint = "震退 · 6 米";
