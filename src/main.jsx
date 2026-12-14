@@ -28,7 +28,8 @@ import {
   Pencil,
   SlidersHorizontal,
 } from "lucide-react";
-import { gear, slots, maps, modes, levels, initial } from "./game";
+import { Online } from "./Online";
+import { gear, slots, maps, modes, levels, initial, effects } from "./game";
 import Battle, { tone } from "./Battle";
 import { showcase } from "./view";
 import "./style.css";
@@ -96,6 +97,7 @@ function Arsenal({ data, set }) {
         </small>
         <h2>{w.name}</h2>
         <Preview id={id} />
+        {effects[id] && <p className="effects">{effects[id]}</p>}
         <div className="rotate">
           <Rotate3d size={16} /> 拖动旋转
         </div>
@@ -152,7 +154,7 @@ function Records({ data }) {
         r.map((a, i) => (
           <div key={i} className="line">
             <b>{a.win === null ? "平局" : a.win ? "胜利" : "失败"}</b>
-            <span>{modes[a.mode].title}</span>
+            <span>{a.online ? "多人生化" : modes[a.mode].title}</span>
             <span>{maps[a.map]}</span>
             <span>
               {a.k} 击杀 / {a.d} 阵亡
@@ -219,7 +221,8 @@ function Popup({ type, close, data, set }) {
               <br />1 / 2 / 3 切换武器　Tab 查看战绩　Esc 或 P 暂停
             </p>
             <p>
-              手机推荐横屏。左侧滑动移动，右侧滑动转向，长按准星攻击。小地图上黄色箭头代表自己，蓝点是队友，红点或绿点是敌人。
+              手机推荐横屏。左侧滑动移动，右侧滑动转向，长按准星攻击。小地图上黄色箭头代表自己，蓝点是人类，红点或绿点是敌人。菱形代表补给箱，人类靠近后自动领取，22
+              秒后刷新。绿色恢复生命，金色提升伤害，蓝色提供无限弹药。
             </p>
           </>
         ) : (
@@ -271,6 +274,7 @@ function App() {
     [tab, go] = useState(0),
     [popup, open] = useState(""),
     [match, start] = useState(0),
+    [online, network] = useState(false),
     [full, toggle] = useState(false),
     [message, notify] = useState("");
   const set = (v) => change((prev) => ({ ...prev, ...v })),
@@ -313,6 +317,8 @@ function App() {
       notify("此浏览器暂不支持全屏");
     }
   }
+  if (online)
+    return <Online data={data} save={save} exit={() => network(false)} />;
   if (match)
     return (
       <Battle
@@ -372,6 +378,11 @@ function App() {
       </header>
       {tab === 0 ? (
         <main className="lobby">
+          <button className="network" onClick={() => network(true)}>
+            <Users size={19} />
+            多人生化
+            <ChevronRight size={17} />
+          </button>
           <button className="profile" onClick={() => open("游戏设置")}>
             <i />
             <div>
@@ -448,7 +459,7 @@ function App() {
                 <SlidersHorizontal size={18} />
               </button>
               <button className="gold play" onClick={() => start(1)}>
-                开始游戏
+                {data.mode === 2 ? "单人生存" : "开始游戏"}
                 <ChevronsRight size={36} strokeWidth={3} />
               </button>
             </div>

@@ -1,3 +1,4 @@
+import { supplies, claw } from "./game";
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -53,7 +54,31 @@ export function weapon(w) {
     a = w.color;
   const block = (x, y, z, width, h, d, c, rx = 0) =>
     b(x, y, z, width, h, d, c, rx, 0, 0, 0.012);
-  if (!w.cap) {
+  if (w.id === 11) {
+    block(0, 0, 0, 0.24, 0.12, 0.22, 0x213529);
+    for (let i = -1; i <= 1; i++) {
+      block(i * 0.083, 0.018, -0.18, 0.06, 0.07, 0.32, 0x40753a, 0.23);
+      block(i * 0.083, 0.03, -0.39, 0.03, 0.045, 0.19, a, -0.39);
+    }
+  } else if (w.id === 10) {
+    for (let j = 0; j < 24; j++) {
+      const alpha = (j * Math.PI) / 12;
+      b(
+        0,
+        Math.cos(alpha) * 0.21,
+        -0.22 + Math.sin(alpha) * 0.21,
+        0.044,
+        0.055,
+        0.062,
+        j % 3 ? a : light,
+        alpha,
+        0,
+        0,
+      );
+    }
+    block(0, 0, -0.22, 0.06, 0.043, 0.44, steel);
+    block(0, 0, 0.09, 0.069, 0.083, 0.2, dark);
+  } else if (!w.cap) {
     const len = [0.36, 0.69, 0.29][w.id - 5];
     const blades = w.id === 7 ? [-1, 1] : [0];
     for (const side of blades) {
@@ -72,7 +97,7 @@ export function weapon(w) {
   } else {
     const long = !w.slot,
       sniper = w.id === 1,
-      len = [0.69, 0.88, 0.46, 0.28, 0.375][w.id];
+      len = [0.69, 0.88, 0.46, 0.28, 0.375, 0, 0, 0, 0.61, 0.38][w.id];
     const width = long ? 0.142 : 0.104;
     block(0, 0, -len * 0.42, width, 0.15, len, dark);
     block(0, 0.048, -len * 0.42, width + 0.012, 0.081, len + 0.01, steel);
@@ -91,6 +116,12 @@ export function weapon(w) {
         0.25,
       );
     const front = -len * 0.92;
+    if (w.id === 8)
+      for (let i = 0; i < 5; i++)
+        t(0, 0.02, -0.27 - i * 0.064, 0.126, 0.031, a, Math.PI / 2);
+    if (w.id === 9)
+      for (const s of [-1, 1])
+        block(0.066 * s, 0.054, -0.24, 0.048, 0.122, 0.29, a, -0.17);
     t(0, 0.017, front - 0.087, 0.045, 0.21, steel, Math.PI / 2);
     t(0, 0.017, front - 0.17, 0.057, 0.135, dark, Math.PI / 2);
     t(0, 0.017, front - 0.15, 0.059, 0.02, a, Math.PI / 2);
@@ -383,6 +414,82 @@ function actor(bio, friend) {
   group.add(shadow);
   return group;
 }
+function tag(a) {
+  const el = document.createElement("canvas");
+  el.width = 384;
+  el.height = 84;
+  const ctx = el.getContext("2d");
+  ctx.font = "bold 36px Microsoft YaHei, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#071323cd";
+  ctx.fillRect(0, 0, 384, 84);
+  ctx.fillStyle = a.team ? "#a5ff67" : "#82e2ff";
+  ctx.fillText(a.name, 192, 52, 360);
+  ctx.fillRect(0, 73, 384, 10);
+  const tex = new T.CanvasTexture(el);
+  tex.colorSpace = T.SRGBColorSpace;
+  const label = new T.Sprite(
+    new T.SpriteMaterial({ map: tex, depthWrite: false }),
+  );
+  label.position.y = 2.38;
+  label.scale.set(1.55, 0.34, 1);
+  return label;
+}
+function crate(drop) {
+  const color = new T.Color(supplies[drop.type].color);
+  const c = model();
+  c.box(0, 0.38, 0, 1.09, 0.7, 0.86, dark, 0, 0, 0, 0.065);
+  c.box(0, 0.69, 0, 1.13, 0.14, 0.91, steel, 0, 0, 0, 0.035);
+  for (const s of [-1, 1]) {
+    c.box(s * 0.405, 0.39, 0, 0.087, 0.765, 0.923, color);
+    if (drop.type === 0) {
+      c.box(0, 0.4, s * 0.446, 0.33, 0.07, 0.04, color);
+      c.box(0, 0.4, s * 0.446, 0.07, 0.33, 0.04, color);
+    } else if (drop.type === 1) {
+      for (const y of [0.28, 0.46])
+        for (const side of [-1, 1])
+          c.box(
+            0.087 * side,
+            y,
+            s * 0.446,
+            0.215,
+            0.062,
+            0.04,
+            color,
+            0,
+            0,
+            -side * 0.55,
+          );
+    } else {
+      for (let i = -1; i <= 1; i++)
+        c.box(i * 0.13, 0.4, s * 0.446, 0.07, 0.257, 0.04, color, 0, 0, -0.25);
+    }
+  }
+  const mesh = c.build();
+  const beacon = new T.Mesh(
+    new T.OctahedronGeometry(0.18),
+    new T.MeshBasicMaterial({ color }),
+  );
+  const ring = new T.Mesh(
+    new T.RingGeometry(0.82, 0.89, 40),
+    new T.MeshBasicMaterial({ color, side: T.DoubleSide }),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.025;
+  const beam = new T.Mesh(
+    new T.CylinderGeometry(0.37, 0.18, 3, 12),
+    new T.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.13,
+      depthWrite: false,
+    }),
+  );
+  beam.position.y = 2.26;
+  mesh.add(beacon, ring, beam);
+  mesh.position.set(drop.x, 0, drop.z);
+  return mesh;
+}
 export function arena(canvas, game) {
   const renderer = new T.WebGLRenderer({
     canvas,
@@ -409,7 +516,9 @@ export function arena(canvas, game) {
   field(scene, game);
   const arms = new T.Scene(),
     eye = new T.PerspectiveCamera(65, 1, 0.01, 6);
-  const guns = game.kit.map(weapon);
+  const guns = [...game.kit, claw].map(weapon);
+  const crates = game.drops.map(crate);
+  scene.add(...crates);
   lights(arms);
   arms.add(...guns);
   const flash = new T.Mesh(
@@ -439,26 +548,45 @@ export function arena(canvas, game) {
     camera.rotation.set(game.pitch, -p.yaw, 0, "YXZ");
     camera.fov = game.aim ? (game.gun.id === 1 ? 29 : 52) : 72;
     camera.updateProjectionMatrix();
+    crates.forEach((mesh, i) => {
+      mesh.visible = game.drops[i].ready <= t;
+      mesh.children[0].position.y = 1.4 + 0.12 * Math.sin(3 * t);
+      mesh.children[0].rotation.y = 2 * t;
+    });
+    for (const b of bots) if (b) b.visible = false;
     for (let i = 1; i < game.all.length; i++) {
       const a = game.all[i];
-      if (!bots[i]) {
-        bots[i] = actor(game.bio, !a.team);
-        scene.add(bots[i]);
+      const infected = game.bio && !!a.team;
+      const key = (game.opts.online ? a.id : i) * 2 + Number(infected);
+      if (!bots[key]) {
+        bots[key] = actor(infected, !a.team);
+        if (game.opts.online) bots[key].add(tag(a));
+        scene.add(bots[key]);
       }
-      const bot = bots[i];
+      const bot = bots[key];
+      bot.children[0].material.emissive.set(
+        a.arc > t
+          ? 0x951fff
+          : a.slow > t
+            ? 0x00769d
+            : a.shield > 0
+              ? 0x293f4e
+              : 0,
+      );
       bot.visible = !a.dead;
-      bot.position.set(a.x, 0, a.z);
+      bot.position.set(a.x, a.jump || 0, a.z);
       bot.rotation.y = -a.yaw;
       bot.children[1].rotation.x = Math.sin(t * 11 + i) * 0.47;
       bot.children[2].rotation.x = -bot.children[1].rotation.x;
-      bot.children[3].visible = !game.bio && a.flash > t;
+      bot.children[3].visible = !infected && a.flash > t;
       bot.children[0].position.y = bot.children[3].visible ? 0.045 : 0;
     }
     renderer.clear();
     renderer.render(scene, camera);
     if (p.dead || (game.aim && game.gun.id === 1)) return;
-    guns.forEach((g, i) => (g.visible = i === game.slot));
-    const gun = guns[game.slot],
+    const held = game.gun === claw ? 3 : game.slot;
+    guns.forEach((g, i) => (g.visible = i === held));
+    const gun = guns[held],
       w = game.gun,
       kick = Math.max(0, 1 - (w.delay - game.cool) / (w.cap ? 0.12 : w.delay));
     const load = game.reload ? Math.sin((Math.PI * game.reload) / w.load) : 0;
@@ -478,7 +606,11 @@ export function arena(canvas, game) {
       flash.visible = kick > 0.57;
       flash.position.copy(
         gun.localToWorld(
-          new T.Vector3(0, 0.015, -[0.91, 1.07, 0.68, 0.5, 0.59][w.id]),
+          new T.Vector3(
+            0,
+            0.015,
+            -[0.91, 1.07, 0.68, 0.5, 0.59, 0, 0, 0, 0.81, 0.6][w.id],
+          ),
         ),
       );
     } else {

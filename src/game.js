@@ -24,6 +24,33 @@ export const modes = [
 export const maps = ["雾港码头", "赤沙工厂", "零号实验场"];
 export const levels = ["休闲", "标准", "挑战"];
 export const slots = ["主武器", "副武器", "近战"];
+export const claw = {
+  id: 11,
+  name: "裂变爪",
+  code: "Ω",
+  slot: 2,
+  cap: 0,
+  damage: 50,
+  delay: 0.65,
+  range: 2.25,
+  color: 0x84ff41,
+};
+export const effects = {
+  8: "电弧可跳向附近两名敌人，造成一半伤害。",
+  9: "命中后使敌人减速 35%，持续 1.5 秒。",
+  10: "一次挥击可命中前方范围内的多个敌人。",
+};
+export const supplies = [
+  { name: "医疗", color: "#52edac", effect: "恢复 50 生命" },
+  { name: "超载", color: "#ffc33d", effect: "伤害提升 50% · 10 秒" },
+  { name: "能源", color: "#53ceff", effect: "弹药补满且不消耗 · 12 秒" },
+];
+export const newDrops = () =>
+  [
+    [-5, 12],
+    [0, 0],
+    [5, -12],
+  ].map(([x, z], type) => ({ x, z, type, ready: 0 }));
 export const gear = [
   ["疾风", "VX-7", "突击步枪", 0, 34, 0.11, 30, 1.6, 0xffae2b],
   ["极光", "AR-09", "脉冲狙击枪", 0, 115, 1.05, 6, 2.1, 0x48d4ff],
@@ -33,6 +60,9 @@ export const gear = [
   ["流影", "E-1", "战术匕首", 2, 60, 0.31, 0, 0, 0x54f8cf, 2.6],
   ["断界", "T-9", "光刃长刀", 2, 125, 0.77, 0, 0, 0xff9c39, 3.4],
   ["霜牙", "F-2", "双刃短刀", 2, 48, 0.22, 0, 0, 0x97bfff, 2.3],
+  ["雷涌", "L-88", "电弧发射器", 0, 39, 0.21, 22, 1.75, 0xb999ff],
+  ["凝霜", "S-04", "冰晶手炮", 1, 30, 0.24, 16, 1.2, 0x52fafa],
+  ["星环", "R-5", "回旋刃", 2, 76, 0.53, 0, 0, 0xfa5c9a, 3],
 ].map(
   (
     [name, code, type, slot, damage, delay, cap, load, color, range = 80],
@@ -170,7 +200,9 @@ export class Match {
     this.vy = 0;
     this.aim = false;
     this.kit = opts.loadout.map((i) => gear[i]);
+    this.drops = newDrops();
     this.me = this.add(0);
+    if (opts.online) return;
     if (this.bio) this.nextWave();
     else for (let i = 1; i < 8; i++) this.add(i);
   }
@@ -220,6 +252,7 @@ export class Match {
       think: 0,
       target: null,
     });
+    a.slow = a.power = a.energy = 0;
     if (!a.id) {
       this.ammo = this.kit.map((w) => w.cap);
       this.reload = this.pitch = this.jump = this.vy = 0;
@@ -236,10 +269,10 @@ export class Match {
     this.emit("wave");
   }
   get gun() {
-    return this.kit[this.slot];
+    return this.opts.online && this.me.team ? claw : this.kit[this.slot];
   }
   switch(s) {
-    if (this.slot !== s) {
+    if (this.slot !== s && !(this.opts.online && this.me.team)) {
       this.slot = s;
       this.aim = false;
       this.reload = 0;
@@ -251,6 +284,31 @@ export class Match {
     if (!this.reload && this.ammo[this.slot] < this.gun.cap && !this.me.dead) {
       this.reload = this.gun.load;
       this.emit("load");
+    }
+  }
+  collect() {
+    const p = this.me;
+    if (p.dead || (this.opts.online && p.team)) return;
+    for (const drop of this.drops) {
+      if (
+        drop.ready > this.clock ||
+        dist(drop, p) > 1.45 ||
+        !clear(p, drop, this.boxes)
+      )
+        continue;
+      if (drop.type === 0) {
+        if (p.hp >= p.max) continue;
+        p.hp = Math.min(p.max, p.hp + 50);
+      } else if (drop.type === 1) p.power = this.clock + 10;
+      else {
+        p.energy = this.clock + 12;
+        this.reload = 0;
+        this.ammo = this.kit.map((w) => w.cap);
+      }
+      drop.ready = this.clock + 22;
+      p.pickup = drop.type;
+      p.picked = this.clock + 2.2;
+      this.emit("supply", drop);
     }
   }
   move(a, x, z) {
@@ -301,7 +359,7 @@ export class Match {
     const w = this.gun,
       p = this.me;
     if (w.cap && !this.ammo[this.slot]) return this.load();
-    this.ammo[this.slot] -= Number(!!w.cap);
+    if (!(p.energy > this.clock)) this.ammo[this.slot] -= Number(!!w.cap);
     this.cool = w.delay;
     p.shield = 0;
     this.emit(w.cap ? "shot" : "slice");
@@ -309,12 +367,12 @@ export class Match {
       near = w.range,
       head = false;
     for (const b of this.all) {
-      if (b.dead || b.team === 0 || b.shield > 0) continue;
+      if (b.dead || b.team === p.team || b.shield > 0) continue;
       const d = dist(p, b),
         dx = b.x - p.x,
         dz = b.z - p.z;
       const side = Math.abs(dx * Math.cos(p.yaw) + dz * Math.sin(p.yaw));
-      const y = 1.58 + this.jump + Math.tan(this.pitch) * d;
+      const y = 1.58 + this.jump + Math.tan(this.pitch) * d - (b.jump || 0);
       if (
         d > near ||
         dx * Math.sin(p.yaw) - dz * Math.cos(p.yaw) < 0 ||
@@ -329,11 +387,41 @@ export class Match {
           : side > d * 0.8
       )
         continue;
+      if (w.id === 10) {
+        this.hurt(
+          p,
+          b,
+          Math.round(w.damage * (p.power > this.clock ? 1.5 : 1)),
+        );
+        continue;
+      }
       target = b;
       near = d;
       head = y > 1.68 && !!w.cap;
     }
-    if (target) this.hurt(p, target, w.damage * (head ? 2 : 1));
+    if (target) {
+      const damage = Math.round(w.damage * (p.power > this.clock ? 1.5 : 1));
+      if (w.id === 9) target.slow = this.clock + 1.5;
+      this.hurt(p, target, damage * (head ? 2 : 1));
+      if (w.id === 8) {
+        const chain = this.all
+          .filter(
+            (b) =>
+              b !== target &&
+              !b.dead &&
+              b.team !== p.team &&
+              b.shield <= 0 &&
+              dist(target, b) < 5 &&
+              clear(target, b, this.boxes),
+          )
+          .sort((a, b) => dist(target, a) - dist(target, b))
+          .slice(0, 2);
+        for (const b of chain) {
+          this.hurt(p, b, Math.round(damage / 2));
+          b.arc = this.clock + 0.2;
+        }
+      }
+    }
   }
   bot(a, dt) {
     const lv = this.opts.level;
@@ -362,7 +450,10 @@ export class Match {
       d = dist(a, b),
       goal = clear(a, b, this.boxes, 0.425) ? b : a.node;
     a.yaw = Math.atan2(goal.x - a.x, a.z - goal.z);
-    const speed = dt * (this.bio ? 1.42 + 0.3 * this.wave + 0.36 * lv : 2.85);
+    const speed =
+      dt *
+      (a.slow > this.clock ? 0.65 : 1) *
+      (this.bio ? 1.42 + 0.3 * this.wave + 0.36 * lv : 2.85);
     const step =
       goal !== b || !visible || d > (this.bio ? 1.2 : 7)
         ? Math.min(dist(a, goal), speed)
@@ -406,9 +497,7 @@ export class Match {
     }
     if (this.intermission > 0 && (this.intermission -= dt) <= 0)
       this.nextWave();
-    this.cool = Math.max(0, this.cool - dt);
-    if (this.reload > 0 && (this.reload = Math.max(0, this.reload - dt)) === 0)
-      this.ammo[this.slot] = this.gun.cap;
+    this.control(dt, input);
     for (const a of this.all) {
       if (this.done) break;
       a.shield -= dt;
@@ -416,24 +505,37 @@ export class Match {
         if (!this.bio && (a.dead -= dt) <= 0) this.spawn(a, false);
         continue;
       }
-      if (a.id) {
-        this.bot(a, dt);
-        continue;
-      }
-      const x = input.x || 0,
-        z = input.z || 0,
-        s =
-          (dt * (this.aim ? 3 : input.run ? 7 : 5.2)) /
-          Math.max(1, Math.hypot(x, z));
-      this.move(
-        a,
-        (x * Math.cos(a.yaw) + z * Math.sin(a.yaw)) * s,
-        (x * Math.sin(a.yaw) - z * Math.cos(a.yaw)) * s,
-      );
-      if (input.jump && !this.jump) this.vy = 5;
-      this.vy -= dt * 15;
-      this.jump = Math.max(0, this.jump + this.vy * dt);
-      if (input.fire) this.fire();
+      if (a.id) this.bot(a, dt);
     }
+  }
+  control(dt, input) {
+    const a = this.me;
+    if (a.dead) return;
+    this.cool = Math.max(0, this.cool - dt);
+    if (this.reload > 0 && (this.reload = Math.max(0, this.reload - dt)) === 0)
+      this.ammo[this.slot] = this.gun.cap;
+    const x = input.x || 0,
+      z = input.z || 0,
+      s =
+        (dt *
+          (a.slow > this.clock ? 0.65 : 1) *
+          (this.opts.online && a.team
+            ? 7.65
+            : this.aim
+              ? 3
+              : input.run
+                ? 7
+                : 5.2)) /
+        Math.max(1, Math.hypot(x, z));
+    this.move(
+      a,
+      (x * Math.cos(a.yaw) + z * Math.sin(a.yaw)) * s,
+      (x * Math.sin(a.yaw) - z * Math.cos(a.yaw)) * s,
+    );
+    if (input.jump && !this.jump) this.vy = 5;
+    this.vy -= dt * 15;
+    this.jump = Math.max(0, this.jump + this.vy * dt);
+    this.collect();
+    if (input.fire) this.fire();
   }
 }

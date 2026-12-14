@@ -1,0 +1,197 @@
+.overlay.roomScene {
+  background:
+    linear-gradient(105deg, #02111ef2, #03142066),
+    url(/port.webp) center/cover;
+}
+.roomScene .room {
+  background: linear-gradient(145deg, #172f42fa, #081522f5);
+  box-shadow: 0 24px 60px #0008;
+}
+.roomScene .roomCode {
+  background: #0002;
+  padding: 16px;
+}
+.roomScene .roomCode strong {
+  margin-left: 8px;
+}
+.room small {
+  margin: 4px 0 12px;
+}
+.room h2 {
+  margin-bottom: 14px;
+}
+.roomCode,
+.member,
+.room form,
+.lootKey,
+.roster,
+.network {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.member,
+.roomCode,
+.lootKey {
+  justify-content: space-between;
+}
+.roomCode {
+  border-block: 1px solid var(--line);
+  padding: 12px 0;
+  margin-bottom: 16px;
+}
+.roomCode strong {
+  color: var(--y);
+  font: 900 28px Arial;
+  letter-spacing: 0.12em;
+  user-select: text;
+}
+.roomCode button {
+  font-size: 14px;
+}
+.roster,
+.room .tip,
+.lootKey {
+  font-size: 13px;
+  color: var(--muted);
+}
+.room .tip,
+.lootKey,
+.room form {
+  margin-top: 18px;
+}
+.room form input,
+.room form button {
+  padding: 12px;
+  background: #06121c88;
+  border: 1px solid var(--line);
+}
+.room form input {
+  flex: 1;
+  min-width: 0;
+  user-select: text;
+}
+.room form button {
+  background: #ffffff14;
+}
+.room [role="alert"] {
+  color: #ff9286;
+}
+.member {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.member span {
+  color: #78e7bf;
+  font-size: 14px;
+}
+.network {
+  position: absolute;
+  top: calc(4.5vh + var(--bar));
+  right: var(--edge);
+  background: #06121cd6;
+  border: 1px solid #ffd56c99;
+  color: var(--y);
+  padding: 12px 20px;
+  font-weight: bold;
+}
+.network:hover {
+  background: var(--y);
+  color: #101924;
+}
+.effects {
+  margin: 0 auto;
+  color: #bdeaff;
+  font-size: 14px;
+  text-align: center;
+}
+.hud .buff {
+  left: 50%;
+  transform: translateX(-50%);
+  top: 13%;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 90%;
+  width: max-content;
+}
+.buff span {
+  background: #051220c9;
+  border-left: 3px solid;
+  padding: 5px 10px;
+  font-size: 14px;
+}
+.hud .pickup {
+  top: 65%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #051220bc;
+  padding: 7px 14px;
+  width: max-content;
+  max-width: 92%;
+  text-align: center;
+}
+@media (max-width: 720px), (max-height: 550px) {
+  .network {
+    top: calc(2vh + var(--bar));
+    padding: 8px;
+    font-size: 13px;
+    gap: 6px;
+  }
+  .network svg {
+    width: 16px;
+  }
+  .lootKey {
+    gap: 4px;
+    font-size: 11px;
+  }
+  .roomCode strong {
+    font-size: 21px;
+  }
+  .roomCode button {
+    gap: 4px;
+  }
+  .roomCode svg {
+    width: 16px;
+  }
+  .hud .buff {
+    top: 17%;
+  }
+  .buff span,
+  .hud .pickup,
+  .effects {
+    font-size: 11px;
+  }
+}
+@media (max-width: 720px) and (orientation: portrait) {
+  .items {
+    flex-wrap: wrap;
+  }
+  .items button {
+    flex: 1 1 21%;
+    min-width: 54px;
+  }
+  .hud .buff {
+    top: 9%;
+  }
+}
+@media (min-width: 721px) {
+  .items button {
+    padding: min(2vh, 1.3em) 1.1em;
+    margin-top: 1.4vh;
+  }
+  .arsenal .items {
+    max-height: 54vh;
+    overflow: auto;
+  }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .items button {
+    padding: 4px 8px;
+    margin-top: 4px;
+  }
+  .arsenal .items {
+    max-height: 56vh;
+  }
+}

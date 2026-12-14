@@ -1,5 +1,12 @@
 import { defineConfig } from "vite";
+import { attachRooms } from "./server/rooms.js";
+function rooms({ httpServer }) {
+  if (httpServer) attachRooms(httpServer);
+}
 export default defineConfig({
+  plugins: [
+    { name: "outbreak", configureServer: rooms, configurePreviewServer: rooms },
+  ],
   build: {
     rollupOptions: {
       output: {

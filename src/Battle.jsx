@@ -8,7 +8,8 @@ import {
   Skull,
   HeartPulse,
 } from "lucide-react";
-import { Match, clamp, modes, maps } from "./game";
+import { bindRoom } from "./client";
+import { Match, clamp, modes, maps, supplies } from "./game";
 import { arena } from "./view";
 let ctx;
 export function tone(name, enabled = true) {
@@ -24,6 +25,8 @@ export function tone(name, enabled = true) {
     hurt: [73, 0.24, 0.105],
     enemy: [96, 0.08, 0.028],
     end: [870, 0.5, 0.08],
+    supply: [1240, 0.32, 0.075],
+    infect: [67, 0.7, 0.095],
     wave: [478, 0.42, 0.07],
   }[name] || [680, 0.07, 0.035];
   const t = ctx.currentTime,
@@ -62,6 +65,19 @@ function Radar({ game: g }) {
           fill="#ffffff50"
         />
       ))}
+      {g.drops.map(
+        (d) =>
+          d.ready <= g.clock && (
+            <path
+              key={d.type}
+              fill={supplies[d.type].color}
+              stroke="#071728"
+              strokeWidth=".3"
+              transform={"translate(" + d.x + " " + d.z + ")"}
+              d="M0 -1.6L1.6 0L0 1.6L-1.6 0Z"
+            />
+          ),
+      )}
       {g.all
         .slice(1)
         .map(
@@ -95,16 +111,25 @@ function Radar({ game: g }) {
 function Hud({ g, input }) {
   const p = g.me,
     w = g.gun,
-    t = g.clock;
+    t = g.clock,
+    net = g.opts.online;
   return (
     <div className="hud">
       <Radar game={g} />
       <div className="score">
-        <b>{g.bio ? g.wave + "/3" : g.ffa ? p.k : g.score[0]}</b>
+        <b>
+          {net
+            ? g.all.filter((a) => !a.team).length
+            : g.bio
+              ? g.wave + "/3"
+              : g.ffa
+                ? p.k
+                : g.score[0]}
+        </b>
         <span>
-          {modes[g.opts.mode].title}
+          {net ? "人类 / 感染者" : modes[g.opts.mode].title}
           <strong>
-            {g.bio
+            {g.bio && !net
               ? "波次  /  剩余"
               : fmt(Math.floor(g.time / 60)) +
                 ":" +
@@ -112,13 +137,38 @@ function Hud({ g, input }) {
           </strong>
         </span>
         <b>
-          {g.bio
-            ? g.all.slice(1).filter((a) => !a.dead).length
-            : g.ffa
-              ? Math.max(...g.all.slice(1).map((a) => a.k))
-              : g.score[1]}
+          {net
+            ? g.all.filter((a) => a.team).length
+            : g.bio
+              ? g.all.slice(1).filter((a) => !a.dead).length
+              : g.ffa
+                ? Math.max(...g.all.slice(1).map((a) => a.k))
+                : g.score[1]}
         </b>
       </div>
+      <div className="buff">
+        {net && (
+          <span style={{ color: p.team ? "#aaff59" : "#8fd9ff" }}>
+            {p.team ? "感染者" : "人类"} · {g.room}
+          </span>
+        )}
+        {p.power > t && (
+          <span style={{ color: supplies[1].color }}>
+            超载 {Math.ceil(p.power - t)}s
+          </span>
+        )}
+        {p.energy > t && (
+          <span style={{ color: supplies[2].color }}>
+            无限弹药 {Math.ceil(p.energy - t)}s
+          </span>
+        )}
+        {p.slow > t && <span>减速</span>}
+      </div>
+      {p.picked > t && (
+        <div className="pickup" style={{ color: supplies[p.pickup].color }}>
+          ◆ {supplies[p.pickup].effect}
+        </div>
+      )}
       <div className="feed">
         {g.feed.map(
           (f, i) =>
@@ -133,7 +183,7 @@ function Hud({ g, input }) {
       <div className="life">
         <HeartPulse /> <b>{p.hp}</b>
         <i>
-          <u style={{ width: p.hp + "%" }} />
+          <u style={{ width: (100 * p.hp) / p.max + "%" }} />
         </i>
         <span>
           击杀 {p.k}　阵亡 {p.d}
@@ -170,15 +220,21 @@ function Hud({ g, input }) {
         </>
       )}
       <div className="centerMsg">
-        {p.dead
-          ? "已阵亡 · " + Math.ceil(p.dead) + " 秒后重生"
-          : g.intermission
-            ? "区域安全 · 下一波 " + Math.ceil(g.intermission)
-            : g.bio && g.waveTime > t
-              ? "第 " + g.wave + " 波"
-              : t < 3
-                ? modes[g.opts.mode].goal
-                : ""}
+        {net && t < 6
+          ? "感染源选定倒计时 " + Math.ceil(6 - t)
+          : net && g.changed > t
+            ? "已感染 · 追击人类"
+            : net && t < 8.5
+              ? "人类 · 坚持到倒计时结束"
+              : p.dead
+                ? "已阵亡 · " + Math.ceil(p.dead) + " 秒后重生"
+                : g.intermission
+                  ? "区域安全 · 下一波 " + Math.ceil(g.intermission)
+                  : !net && g.bio && g.waveTime > t
+                    ? "第 " + g.wave + " 波"
+                    : t < 3
+                      ? modes[g.opts.mode].goal
+                      : ""}
       </div>
       {!!input.board && (
         <div className="board">
@@ -198,13 +254,13 @@ function Hud({ g, input }) {
       {!g.opts.touch && t < 9 && (
         <div className="hint">
           WASD 移动　空格 跳跃　左键 攻击　右键 瞄准　R 换弹　1–3 切换　Tab
-          战绩　Esc 暂停
+          战绩　Esc {net ? "菜单" : "暂停"}
         </div>
       )}
     </div>
   );
 }
-export default function Battle({ options, exit, save, replay }) {
+export default function Battle({ options, exit, save, replay, link }) {
   const canvas = useRef(),
     api = useRef({}),
     [status, setStatus] = useState("play"),
@@ -240,12 +296,14 @@ export default function Battle({ options, exit, save, replay }) {
         unlock();
       }
     });
+    if (link) game.room = link.code;
+    const unbind = link ? bindRoom(link, game) : null;
     try {
       view = arena(c, game);
     } catch (err) {
       console.error(err);
       setStatus("error");
-      return;
+      return unbind;
     }
     const events = [];
     function on(el, type, fn) {
@@ -267,6 +325,7 @@ export default function Battle({ options, exit, save, replay }) {
       keys = {};
       for (const k in input) input[k] = 0;
       game.aim = false;
+      game.idle?.();
       stick = look = null;
       setStatus("pause");
       unlock();
@@ -390,6 +449,7 @@ export default function Battle({ options, exit, save, replay }) {
     lock();
     loop(last);
     return () => {
+      unbind?.();
       cancelAnimationFrame(frame);
       events.forEach((f) => f());
       unlock();
@@ -413,7 +473,11 @@ export default function Battle({ options, exit, save, replay }) {
       {status === "play" && g && (
         <>
           <Hud g={g} input={input} />
-          <button className="pause" title="暂停" onClick={pause}>
+          <button
+            className="pause"
+            title={link ? "对局菜单" : "暂停"}
+            onClick={pause}
+          >
             <Pause />
           </button>
           {touch && (
@@ -436,13 +500,17 @@ export default function Battle({ options, exit, save, replay }) {
               <button {...press("jump")}>
                 <ArrowUp />
               </button>
-              <button onClick={() => action("KeyR")}>
-                <RefreshCw />
-              </button>
-              <button onClick={() => action("KeyQ")}>切换</button>
-              <button onClick={() => (g.aim = g.gun.cap && !g.aim)}>
-                <Scan />
-              </button>
+              {!(link && g.me.team) && (
+                <>
+                  <button onClick={() => action("KeyR")}>
+                    <RefreshCw />
+                  </button>
+                  <button onClick={() => action("KeyQ")}>切换</button>
+                  <button onClick={() => (g.aim = g.gun.cap && !g.aim)}>
+                    <Scan />
+                  </button>
+                </>
+              )}
             </div>
           )}
         </>
@@ -451,7 +519,8 @@ export default function Battle({ options, exit, save, replay }) {
         <div className="overlay">
           <section className="dialog">
             <small>
-              {modes[options.mode].title}　/　{maps[options.map]}
+              {link ? "多人生化" : modes[options.mode].title}　/　
+              {maps[options.map]}
             </small>
             <h2>
               {status === "error"
@@ -462,10 +531,19 @@ export default function Battle({ options, exit, save, replay }) {
                     : end.win
                       ? "作战胜利"
                       : "作战失败"
-                  : "对局暂停"}
+                  : link
+                    ? "对局仍在进行"
+                    : "对局暂停"}
             </h2>
             {end ? (
               <p>
+                {link && (
+                  <>
+                    {g.victor ? "感染方胜利" : "人类方胜利"}　个人
+                    {end.win ? "胜利" : "失败"}　感染 {g.me.infections || 0} 人
+                    <br />
+                  </>
+                )}
                 击杀 {end.k}　阵亡 {end.d}　用时 {end.seconds} 秒　+
                 {end.k * 10 + (end.win ? 100 : 30)} XP
               </p>
@@ -473,6 +551,8 @@ export default function Battle({ options, exit, save, replay }) {
               <p>请启用浏览器硬件加速并使用支持 WebGL 2 的浏览器。</p>
             ) : (
               <p>
+                {link &&
+                  "联机对局不会暂停。人类靠近菱形补给箱即可拾取，感染者使用裂变爪。"}
                 {touch
                   ? "左侧滑动移动，右侧滑动转向。长按准星攻击。"
                   : "WASD 移动，Shift 冲刺，空格跳跃，鼠标左键攻击，右键瞄准，R 换弹，数字键 1–3 切换武器。未锁定鼠标时可按住鼠标拖动转向。"}
@@ -482,7 +562,7 @@ export default function Battle({ options, exit, save, replay }) {
               <button onClick={exit}>返回大厅</button>
               {status !== "error" && (
                 <button className="gold" onClick={end ? replay : resume}>
-                  {end ? "再来一局" : "继续游戏"}
+                  {end ? (link ? "返回房间并准备" : "再来一局") : "继续游戏"}
                 </button>
               )}
             </div>

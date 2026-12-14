@@ -5,18 +5,21 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "start": "node server/start.js",
+    "lan": "node server/start.js --lan",
     "build": "vite build --base=./",
     "preview": "vite preview",
     "test": "node --test"
   },
   "dependencies": {
+    "lucide-react": "^0.535.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
-    "lucide-react": "^0.535.0",
-    "three": "~0.179.1"
+    "three": "~0.179.1",
+    "ws": "^8.21.1"
   },
   "devDependencies": {
-    "vite": "^7.1.2",
-    "prettier": "^3.6.2"
+    "prettier": "^3.6.2",
+    "vite": "^7.1.2"
   }
 }
