@@ -1,3 +1,4 @@
+import { special, meteor, has } from "./mutation.js";
 import { fields, layout, newDrops } from "./maps.js";
 import { PREP, pace, heavyStats, defaults } from "./rules.js";
 import { activate, cast, edge, strike, vitals, recordKill } from "./combat.js";
@@ -81,6 +82,9 @@ export const initial = {
   pack: 0,
   tempo: 1,
   size: 16,
+  variant: 0,
+  trinket: 0,
+  strain: 0,
   records: [],
   xp: 0,
   quality: 1,
@@ -341,7 +345,10 @@ export class Match {
   }
   get gun() {
     if (this.me.hunter) return edge;
-    return this.opts.online && this.me.team ? claw : this.kit[this.slot];
+    if (this.opts.online && this.me.team) return claw;
+    if (this.opts.online && this.slot === 0)
+      return special(this.me, this.clock) || this.kit[0];
+    return this.kit[this.slot];
   }
   switch(s) {
     if (
@@ -383,7 +390,9 @@ export class Match {
       } else {
         p.energy = this.clock + 12;
         this.reload = 0;
-        this.ammo = this.kit.map((w) => w.cap);
+        this.ammo = this.kit.map((w, i) =>
+          i ? w.cap : (special(p, this.clock) || w).cap,
+        );
       }
       drop.ready = this.clock + 22;
       p.pickup = drop.type;
@@ -453,8 +462,11 @@ export class Match {
     const w = this.gun,
       p = this.me;
     if (w.cap && !this.ammo[this.slot]) return this.load();
-    if (!(p.energy > this.clock)) this.ammo[this.slot] -= Number(!!w.cap);
+    if (!(p.energy > this.clock) && !has(p, "flux"))
+      this.ammo[this.slot] -= Number(!!w.cap);
     const hit = heavy ? heavyStats(w).damage : w.damage;
+    const boost = !this.opts.online && p.power > this.clock ? 1.5 : 1;
+    p.veil = 0;
     this.cool = heavy ? heavyStats(w).recovery : w.delay;
     if (!this.opts.online) this.packUntil = 0;
     if (heavy) {
@@ -494,28 +506,57 @@ export class Match {
         continue;
       }
       if (w.id === 10 || w === edge) {
-        this.hurt(p, b, Math.round(hit * (p.power > this.clock ? 1.5 : 1)));
+        this.hurt(p, b, Math.round(hit * boost));
         continue;
       }
       target = b;
       near = d;
       head = y > 1.68 && !!w.cap;
     }
+    const device = this.objective?.objective;
+    if (device?.type === "device") {
+      const dx = device.x - p.x,
+        dz = device.z - p.z,
+        d = dist(device, p);
+      const side = Math.abs(dx * Math.cos(p.yaw) + dz * Math.sin(p.yaw));
+      const y = 1.58 + this.jump + Math.tan(this.pitch) * d;
+      if (
+        d <= near &&
+        !line.some((b) => b.d < d) &&
+        (d < 1 || dx * Math.sin(p.yaw) - dz * Math.cos(p.yaw) > 0) &&
+        side < 1.05 &&
+        (!w.cap || (y > 0 && y < 2.65)) &&
+        clear(p, device, this.boxes)
+      ) {
+        this.objective.hitDevice(this, hit);
+        if (w !== edge && w.id !== 10) return;
+      }
+    }
     if (line.length) {
       // Only unobstructed hits qualify. Resolve the nearest two in depth order.
       const hits = line.sort((a, b) => a.d - b.d).slice(0, 2);
       if (hits.length === 2) this.emit("pierce");
       for (const [i, { unit, critical }] of hits.entries()) {
-        const n = Math.round(
-          hit * (i ? 0.6 : 1) * (p.power > this.clock ? 1.5 : 1),
-        );
+        const n = Math.round(hit * (i ? 0.6 : 1) * boost);
         this.hurt(p, unit, n * (critical ? 2 : 1), critical);
       }
     }
     if (target) {
-      const damage = Math.round(hit * (p.power > this.clock ? 1.5 : 1));
+      const damage = Math.round(hit * boost);
       if (w.id === 9) target.slow = this.clock + 1.5;
-      this.hurt(p, target, damage * (head ? 2 : 1), head);
+      this.hurt(p, target, damage * (head ? 2 : 1), head, heavy ? "heavy" : "");
+      if (w === meteor) {
+        target.burst = this.clock + 0.42;
+        for (const b of this.all)
+          if (
+            b !== target &&
+            !b.dead &&
+            b.team !== p.team &&
+            dist(target, b) < 4.5 &&
+            clear(target, b, this.boxes)
+          )
+            this.hurt(p, b, Math.round(damage * 0.65));
+      }
       if (w.id === 8) {
         const chain = this.all
           .filter(
@@ -684,7 +725,6 @@ export class Match {
   control(dt, input) {
     const a = this.me;
     if (a.dead) return;
-    vitals(a, this.clock);
     this.cool = Math.max(0, this.cool - dt);
     if (this.reload > 0 && (this.reload = Math.max(0, this.reload - dt)) === 0)
       this.ammo[this.slot] = this.gun.cap;
@@ -693,6 +733,7 @@ export class Match {
       s =
         (dt *
           (a.slow > this.clock ? 0.65 : 1) *
+          (a.buff === 1 ? 1.12 : 1) *
           (a.hunter
             ? 7.1
             : this.opts.online && a.team
@@ -705,6 +746,8 @@ export class Match {
                   ? 7
                   : 5.2)) /
         Math.max(1, Math.hypot(x, z));
+    const oldX = a.x,
+      oldZ = a.z;
     this.move(
       a,
       (x * Math.cos(a.yaw) + z * Math.sin(a.yaw)) * s,
@@ -713,6 +756,11 @@ export class Match {
     if (input.jump && !this.jump) this.vy = 5;
     this.vy -= dt * 15;
     this.jump = Math.max(0, this.jump + this.vy * dt);
+    if (a.team && (a.x !== oldX || a.z !== oldZ || this.jump || input.jump)) {
+      a.healAt = this.clock + 5;
+      a.healing = 0;
+    }
+    vitals(a, this.clock);
     this.collect();
     if (this.charge > 0) {
       this.charge = Math.max(0, this.charge - dt);

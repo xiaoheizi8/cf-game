@@ -1,3 +1,5 @@
+import { encounter } from "./encounter";
+import { level, hidden, meteor, torrent, title } from "./mutation";
 import { landmarks } from "./landmarks";
 import { supplies, claw, barrett } from "./game";
 import { edge } from "./combat";
@@ -142,6 +144,36 @@ export function weapon(w) {
     t(0, 0.19, 0.148, 0.074, 0.01, a, Math.PI / 2);
     t(0, 0.19, 0.155, 0.057, 0.01, 0x451526, Math.PI / 2);
     t(-0.025, 0.218, 0.161, 0.014, 0.01, glow, Math.PI / 2);
+  } else if (w === meteor || w === torrent) {
+    block(0, -0.105, 0, 0.12, 0.25, 0.12, steel, 0.17);
+    block(0, 0.008, -0.18, 0.238, 0.22, 0.55, dark);
+    block(0, 0.08, -0.166, 0.25, 0.055, 0.54, a);
+    block(0, 0.14, -0.18, 0.15, 0.052, 0.18, steel);
+    block(0, 0.14, -0.08, 0.11, 0.022, 0.02, a);
+    for (let i = 0; i < 6; i++) {
+      const angle = (i * Math.PI) / 3;
+      const radius = w === meteor ? 0.134 : 0.097;
+      t(
+        radius * Math.cos(angle),
+        radius * Math.sin(angle),
+        -0.64,
+        w === meteor ? 0.061 : 0.043,
+        0.55,
+        steel,
+        Math.PI / 2,
+      );
+    }
+    for (let i = 0; i < 4; i++)
+      t(
+        0,
+        0,
+        -0.43 - i * 0.14,
+        w === meteor ? 0.202 : 0.15,
+        0.043,
+        i % 2 ? a : dark,
+        Math.PI / 2,
+      );
+    t(0, 0, -0.92, 0.055, 0.08, a, Math.PI / 2);
   } else if (w === claw) {
     block(0, 0, 0, 0.24, 0.12, 0.22, 0x213529);
     for (let i = -1; i <= 1; i++) {
@@ -601,6 +633,46 @@ function actor(bio, friend, a) {
             ? 0x154e87
             : 0x9b3435;
   const group = new T.Group();
+  if (bio && level(a) >= 2) {
+    const tint = [0x977aff, 0x5beaff, 0xff8351][a.strain || 0];
+    for (const s of [-1, 1]) {
+      b(0.38 * s, 1.47, 0, 0.34, 0.19, 0.47, tint, 0, 0, s * -0.3);
+      if (a.strain === 1)
+        b(0.24 * s, 1.46, 0.28, 0.22, 0.76, 0.23, steel, 0.17);
+      else
+        b(
+          0.27 * s,
+          1.95,
+          0,
+          0.065,
+          a.strain === 2 ? 0.69 : 0.48,
+          0.13,
+          tint,
+          0.55,
+          0,
+          -s * 0.33,
+        );
+      if (level(a) === 3)
+        b(0.53 * s, 1.48, 0.23, 0.14, 1.04, 0.26, tint, 0.34, 0, -s * 0.72);
+    }
+  }
+  if (a.hunter && a.elite)
+    for (const s of [-1, 1]) {
+      const tint = a.elite === "guard" ? 0x4afaff : 0xff8551;
+      for (let i = 0; i < 3; i++)
+        b(
+          s * (0.49 + i * 0.14),
+          1.58,
+          0.15,
+          0.11,
+          1 - i * 0.17,
+          0.2,
+          tint,
+          0.36,
+          0,
+          -s * (0.38 + i * 0.18),
+        );
+    }
   b(0, 1.17, 0, 0.6, 0.73, 0.4, armor, 0, 0, 0, 0.1);
   b(0, 1.19, -0.19, 0.48, 0.42, 0.12, dark);
   b(0, 1.3, -0.26, 0.41, 0.06, 0.025, c);
@@ -688,7 +760,13 @@ function tag(a) {
             ? "#a5ff67"
             : "#82e2ff";
   ctx.fillText(
-    (a.hunter ? "猎手 · " : a.carrier ? "感染源 · " : "") + a.name,
+    (a.elite || (a.team && a.evo)
+      ? title(a) + " · "
+      : a.hunter
+        ? "猎手 · "
+        : a.carrier
+          ? "感染源 · "
+          : "") + a.name,
     192,
     52,
     360,
@@ -907,8 +985,9 @@ export function arena(canvas, game) {
     eye = new T.PerspectiveCamera(65, 1, 0.01, 6);
   const guns = new Map();
   const fx = effects(scene);
+  const battleFx = game.opts.online ? encounter(scene, game, model) : null;
   const crates = game.drops.map(crate);
-  scene.add(...crates);
+  if (crates.length) scene.add(...crates);
   lights(arms);
 
   const flash = new T.Mesh(
@@ -916,7 +995,7 @@ export function arena(canvas, game) {
     new T.MeshBasicMaterial({ color: 0xffd355 }),
   );
   arms.add(flash);
-  const bots = [];
+  const bots = new Map();
   const resize = () => {
     const w = canvas.clientWidth,
       h = canvas.clientHeight;
@@ -934,8 +1013,19 @@ export function arena(canvas, game) {
   function draw(moving) {
     const p = game.me,
       t = game.clock;
-    camera.position.set(p.x, p.dead ? 0.65 : 1.58 + game.jump, p.z);
-    camera.rotation.set(game.pitch, -p.yaw, 0, "YXZ");
+    const watch = p.out ? game.all.find((a) => a.team && !a.dead) : null;
+    camera.position.set(
+      watch?.x ?? p.x,
+      watch ? 1.68 : p.dead ? 0.65 : 1.58 + game.jump,
+      watch?.z ?? p.z,
+    );
+    camera.rotation.set(
+      watch ? 0 : game.pitch,
+      -(watch?.yaw ?? p.yaw),
+      0,
+      "YXZ",
+    );
+    battleFx?.(t);
     camera.fov =
       p.rush > t
         ? 81
@@ -956,12 +1046,17 @@ export function arena(canvas, game) {
       mesh.children[0].position.y = 1.4 + 0.12 * Math.sin(3 * t);
       mesh.children[0].rotation.y = 2 * t;
     });
-    for (const b of bots) if (b) b.visible = false;
+    for (const b of bots.values()) b.visible = false;
     for (let i = 1; i < game.all.length; i++) {
       const a = game.all[i];
       const infected = game.bio && !!a.team;
       const key =
-        (game.opts.online ? a.id : i) * 6 +
+        (game.opts.online ? a.id : i) * 64 +
+        (game.opts.online
+          ? a.elite
+            ? 30 + ["guard", "blaze", "mist", "phantom"].indexOf(a.elite) * 6
+            : level(a) * 6
+          : 0) +
         (a.hunter
           ? 5
           : a.carrier
@@ -971,13 +1066,14 @@ export function arena(canvas, game) {
               : a.runner
                 ? 2
                 : Number(infected));
-      if (!bots[key]) {
-        bots[key] = actor(infected, !a.team, a);
-        bots[key].add(tag(a));
-        scene.add(bots[key]);
+      let bot = bots.get(key);
+      if (!bot) {
+        bot = actor(infected, !a.team, a);
+        bot.add(tag(a));
+        scene.add(bot);
+        bots.set(key, bot);
       }
-      const bot = bots[key],
-        label = bot.children[5];
+      const label = bot.children[5];
       label.visible =
         (game.opts.online &&
           (!a.bot ||
@@ -1011,7 +1107,7 @@ export function arena(canvas, game) {
                       ? 0x293f4e
                       : 0,
       );
-      bot.visible = !a.dead;
+      bot.visible = !a.dead && !hidden(p, a, t) && watch !== a;
       const moved = Math.hypot(bot.position.x - a.x, bot.position.z - a.z);
       bot.userData.stride =
         (bot.userData.stride || 0) + Math.min(0.6, moved) * 2.8;
@@ -1071,7 +1167,9 @@ export function arena(canvas, game) {
           new T.Vector3(
             0,
             0.015,
-            -[0.91, 1.07, 0.68, 0.5, 0.59, 0, 0, 0, 0.81, 0.6, 0, 1.48][w.id],
+            -[
+              0.91, 1.07, 0.68, 0.5, 0.59, 0, 0, 0, 0.81, 0.6, 0, 1.48, 0, 1, 1,
+            ][w.id],
           ),
         ),
       );

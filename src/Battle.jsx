@@ -9,6 +9,8 @@ import {
 } from "lucide-react";
 import { CombatHud, Vital, Skills, feedback } from "./CombatHud";
 import { roleName } from "./combat";
+import { MutationHud, Draft } from "./MutationHud";
+import { hidden, fogged, has } from "./mutation";
 import { PREP, heavyStats } from "./rules";
 import { bindRoom } from "./client";
 import { barrett, Match, clamp, modes, maps, supplies } from "./game";
@@ -95,11 +97,27 @@ export function Radar({ game: g }) {
             />
           ),
       )}
+      {g.objective && (
+        <g transform={"translate(" + g.objective.x + " " + g.objective.z + ")"}>
+          <circle r="2" stroke="#fff" strokeWidth=".24" fill="#b242de" />
+          <path
+            d="M0 -1.25V1.25M-1.25 0H1.25"
+            stroke="white"
+            strokeWidth=".44"
+          />
+        </g>
+      )}
+      {!!g.me?.team &&
+        g.remains?.map((a, i) => (
+          <circle key={i} cx={a.x} cy={a.z} r=".65" fill="#ff63b1" />
+        ))}
       {g.all
         ?.slice(1)
         .map(
           (a) =>
-            !a.dead && (
+            !a.dead &&
+            !hidden(g.me, a, g.clock) &&
+            !(a.team && fogged(g.me, g.clouds, g.clock)) && (
               <circle
                 key={a.id}
                 cx={a.x}
@@ -189,6 +207,7 @@ function Hud({ g, input }) {
     <div className="hud">
       {g.scoped && <Scope g={g} />}
       <Radar game={g} />
+      <MutationHud g={g} />
       <div className="score">
         <b>
           {net
@@ -217,7 +236,7 @@ function Hud({ g, input }) {
         </span>
         <b>
           {net
-            ? g.all.filter((a) => a.team).length
+            ? g.all.filter((a) => a.team && !a.out).length
             : g.bio
               ? g.all.slice(1).filter((a) => !a.dead).length
               : g.ffa
@@ -237,9 +256,9 @@ function Hud({ g, input }) {
           </span>
         )}
         {p.rush > t && <span>狂奔 {Math.ceil(p.rush - t)}s</span>}
-        {p.energy > t && (
+        {(p.energy > t || (!p.team && !p.hunter && has(p, "flux"))) && (
           <span style={{ color: supplies[2].color }}>
-            无限弹药 {Math.ceil(p.energy - t)}s
+            无限弹药 {p.energy > t ? Math.ceil(p.energy - t) + "s" : ""}
           </span>
         )}
         {p.slow > t && <span>减速</span>}
@@ -320,6 +339,8 @@ function Hud({ g, input }) {
           )
         ) : net && t < PREP + 2.5 ? (
           "人类 · 坚持到倒计时结束"
+        ) : p.out ? (
+          "已被终结 · 观战中"
         ) : p.dead ? (
           "已阵亡 · " + Math.ceil(p.dead) + " 秒后重生"
         ) : g.intermission ? (
@@ -364,8 +385,7 @@ export default function Battle({ options, exit, save, replay, link }) {
     [, tick] = useState(0);
   useEffect(() => {
     const c = canvas.current,
-      touch =
-        navigator.maxTouchPoints > 0 || matchMedia("(pointer: coarse)").matches;
+      touch = matchMedia("(pointer: coarse)").matches;
     let paused = false,
       frame,
       last = performance.now(),
@@ -444,6 +464,9 @@ export default function Battle({ options, exit, save, replay, link }) {
       game.pitch = clamp(game.pitch - y * s, -1.15, 1.15);
     }
     function action(k) {
+      if (k === "KeyG") game.advanced?.();
+      if (/^Digit[456]$/.test(k))
+        game.choose?.(game.options?.[Number(k[5]) - 4]);
       if (k === "KeyZ") game.toggleZoom();
       if (k === "KeyB") game.changePack((game.pack + 1) % 3);
       if (k === "KeyV") game.heavy();
@@ -590,6 +613,7 @@ export default function Battle({ options, exit, save, replay, link }) {
         <>
           <Hud g={g} input={input} />
           <Skills g={g} />
+          <Draft g={g} />
           {g.canPack && (
             <button className="swapBag" onClick={() => action("KeyB")}>
               {!touch && <kbd>B</kbd>}背包 {g.pack + 1}　⇄　
@@ -603,7 +627,7 @@ export default function Battle({ options, exit, save, replay, link }) {
           >
             <Pause />
           </button>
-          {touch && (
+          {touch && !g.me.out && (
             <div className="touch">
               <div className="stick">
                 <i
@@ -704,7 +728,9 @@ export default function Battle({ options, exit, save, replay, link }) {
               <p>
                 {g?.bio && (
                   <>
-                    F 变身猎手，E 使用技能。手机点击对应技能键。屏障抵挡 40
+                    F 变身猎手，E 使用技能。联机二阶感染者按 G
+                    发动专属技能，4、5、6
+                    选择潜能或形态。手机点击对应按钮。屏障抵挡 40
                     伤害，星潮震退近敌，狂奔消耗 25 生命。
                     <br />
                   </>

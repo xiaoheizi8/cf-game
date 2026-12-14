@@ -66,8 +66,8 @@ test("B-90 cannot pierce covered targets", () => {
   assert.equal(g.all[4].hp, 0);
   assert.equal(g.all[5].hp, 100);
 });
-test("authoritative 16-player snow match enforces preparation, pierce and conversion", () => {
-  const roster = Array.from({ length: 16 }, (_, i) => [
+test("authoritative 32-player snow match enforces preparation, pierce and conversion", () => {
+  const roster = Array.from({ length: 32 }, (_, i) => [
     i,
     i === 2 ? { loadout } : {},
   ]);
@@ -90,7 +90,7 @@ test("authoritative 16-player snow match enforces preparation, pierce and conver
     state.events.map(([type]) => type),
     ["nova", "pierce", "hit", "hit"],
   );
-  assert.deepEqual([near.hp, far.hp], [415, 489]);
+  assert.deepEqual([near.hp, far.hp], [1415, 1489]);
   room.convert(p);
   assert.equal(g.gun, claw);
   assert.equal(g.zoom, 1);

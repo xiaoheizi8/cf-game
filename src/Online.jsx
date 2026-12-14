@@ -1,7 +1,9 @@
 import React, { useEffect, useState, useRef } from "react";
 import { Users, Copy, Check, X, Radio, ChevronRight } from "lucide-react";
 import Battle from "./Battle";
-import { tempos } from "./rules";
+import { VariantPicker, Traits } from "./MutationHud";
+import { variants } from "./mutation";
+import { tempos, mothers } from "./rules";
 import { maps, supplies } from "./game";
 import "./online.css";
 export function Online({ data, exit, save, quick, set }) {
@@ -47,13 +49,16 @@ export function Online({ data, exit, save, quick, set }) {
         code,
         map: data.map,
         size: data.size,
+        variant: data.variant,
+        strain: data.strain,
+        trinket: data.trinket,
         fill,
         tempo: data.tempo,
         packs: data.packs,
         pack: data.pack,
         loadout: data.loadout,
         name: data.name,
-        touch: navigator.maxTouchPoints > 0,
+        touch: matchMedia("(pointer: coarse)").matches,
       });
     ws.onmessage = (e) => {
       if (socket.current !== ws) return;
@@ -99,7 +104,7 @@ export function Online({ data, exit, save, quick, set }) {
       <Battle
         options={{ ...data, online: true, mode: 2, map: match.map }}
         link={match}
-        save={(r) => save({ ...r, online: true })}
+        save={(r) => save({ ...r, online: true, variant: match.first.variant })}
         exit={exit}
         replay={() => {
           play(null);
@@ -125,9 +130,14 @@ export function Online({ data, exit, save, quick, set }) {
         {!room ? (
           <>
             <p>
-              全员人类开局，准备 20 秒后随机选出 {data.size / 8}{" "}
+              全员人类开局，准备 20 秒后随机选出 {mothers(data.size)}{" "}
               名母体。人类坚持 100 秒获胜。
             </p>
+            <VariantPicker data={data} set={set} />
+            <details className="guide">
+              <summary>生化装备与感染形态</summary>
+              <Traits data={data} set={set} />
+            </details>
             <div className="roomOptions">
               <div className="tabs">
                 {[16, 32].map((n) => (
@@ -178,24 +188,29 @@ export function Online({ data, exit, save, quick, set }) {
               <p>
                 感染开始 15 秒后，16 人场最后 2 人、32 人场最后 4 人可按 F
                 变身。剩余 25
-                秒时所有幸存者都可变身。猎手击倒最后一名站立的感染者即可提前获胜。
+                秒时所有幸存者都可变身。用近战终结全部感染者可提前获胜。
               </p>
               <p>
                 E 使用技能。人类获得临时护盾，猎手震退近敌，感染者消耗 25
-                生命加速。手机点击技能按钮。
+                生命加速。二阶感染者可按 G 消耗 35
+                生命发动专属技能。手机点击技能按钮。
               </p>
             </details>
             <p className="tip">
               人类方胜利时，幸存者记胜。感染方胜利时，母体和成功感染过其他人的玩家记胜。
             </p>
-            <div className="lootKey">
-              {supplies.map((s) => (
-                <span key={s.name} style={{ color: s.color }}>
-                  ◆ {s.name}
-                </span>
-              ))}{" "}
-              <span>靠近自动领取</span>
-            </div>
+            {data.variant !== 1 && (
+              <div className="lootKey">
+                {supplies
+                  .filter((_, i) => data.variant !== 2 || i !== 1)
+                  .map((s) => (
+                    <span key={s.name} style={{ color: s.color }}>
+                      ◆ {s.name}
+                    </span>
+                  ))}{" "}
+                <span>靠近自动领取</span>
+              </div>
+            )}
             <button
               className="gold finish"
               disabled={busy}
@@ -247,7 +262,8 @@ export function Online({ data, exit, save, quick, set }) {
             </div>
             <div className="roster">
               <Users size={16} />
-              {room.members.length} / {room.size}　·　{maps[room.map]}　·　
+              {variants[room.variant][0]} · {room.members.length} / {room.size}
+              　·　{maps[room.map]}　·　
               {room.fill
                 ? "人机补齐 " + (room.size - room.members.length)
                 : "纯真人"}

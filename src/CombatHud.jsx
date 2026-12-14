@@ -1,3 +1,4 @@
+import { Advanced } from "./MutationHud";
 import { PREP, hunterLimit } from "./rules";
 import React from "react";
 import { Shield, Zap, Orbit, ChevronsUp, Activity } from "lucide-react";
@@ -69,6 +70,7 @@ export function Skills({ g }) {
         <Icon size={19} />
         {label} {cooldown ? cooldown + "s" : !mobile ? <kbd>E</kbd> : ""}
       </button>
+      <Advanced g={g} />
       {!ready && <span>{hint}</span>}
     </div>
   );

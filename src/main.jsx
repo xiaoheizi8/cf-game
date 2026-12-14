@@ -40,6 +40,9 @@ import "./style.css";
 import "./game.css";
 import "./combat.css";
 import "./atlas.css";
+import { VariantPicker, Traits } from "./MutationHud";
+import { variants } from "./mutation";
+import "./mutation.css";
 const storage = "riftline.v1";
 function read() {
   try {
@@ -192,7 +195,11 @@ function Records({ data }) {
         r.map((a, i) => (
           <div key={i} className="line">
             <b>{a.win === null ? "平局" : a.win ? "胜利" : "失败"}</b>
-            <span>{a.online ? "多人生化" : modes[a.mode].title}</span>
+            <span>
+              {a.online
+                ? variants[a.variant]?.[0] || "多人生化"
+                : modes[a.mode].title}
+            </span>
             <span>{maps[a.map]}</span>
             <span>
               {a.k} 击杀 / {a.d} 阵亡
@@ -288,7 +295,9 @@ function Popup({ type, close, data, set }) {
           <X />
         </button>
         <h2>{type}</h2>
-        {type === "生化手册" ? (
+        {type === "生化装备" ? (
+          <Traits data={data} set={set} />
+        ) : type === "生化手册" ? (
           <Guide />
         ) : type === "对战配置" ? (
           <>
@@ -476,7 +485,14 @@ function App() {
         </aside>
       </header>
       {tab === 0 ? (
-        <main className="lobby">
+        <main className={"lobby" + (data.mode === 2 ? " bioLobby" : "")}>
+          {data.mode === 2 && (
+            <VariantPicker
+              data={data}
+              set={set}
+              open={() => open("生化装备")}
+            />
+          )}
           <button className="network" onClick={() => network(true)}>
             <Users size={19} />
             多人生化
@@ -611,4 +627,15 @@ function App() {
     </div>
   );
 }
-createRoot(document.querySelector("#root")).render(<App />);
+// Keep one live game document while the phone rotates. Its viewport and pointer coordinates stay in landscape.
+const root = document.querySelector("#root");
+if (window.self === window.top && matchMedia("(pointer: coarse)").matches) {
+  const frame = document.createElement("iframe");
+  frame.className = "landscapeFrame";
+  frame.title = "裂隙前线横屏游戏";
+  const url = new URL(location.href);
+  url.searchParams.set("landscape", "1");
+  frame.allowFullscreen = true;
+  frame.src = url.href;
+  root.append(frame);
+} else createRoot(root).render(<App />);

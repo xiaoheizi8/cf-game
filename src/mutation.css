@@ -1,0 +1,431 @@
+@media (max-height: 550px) {
+  .dialog[aria-label="生化装备"] {
+    padding: 16px 22px;
+    width: min(92%, 640px);
+  }
+  .dialog[aria-label="生化装备"] h2 {
+    font-size: 21px;
+    margin-bottom: 10px;
+  }
+  .dialog[aria-label="生化装备"] .traits b {
+    margin: 8px 0 4px;
+  }
+  .dialog[aria-label="生化装备"] .traits p {
+    font-size: 12px;
+    margin: 5px 0;
+  }
+  .dialog[aria-label="生化装备"] .tabs button,
+  .dialog[aria-label="生化装备"] .finish {
+    padding: 7px;
+  }
+  .dialog[aria-label="生化装备"] .finish {
+    margin-top: 6px;
+  }
+}
+.landscapeFrame {
+  position: fixed;
+  border: 0;
+  inset: 0;
+  width: 100dvw;
+  height: 100dvh;
+  display: block;
+  background: #091823;
+}
+@media (orientation: portrait) {
+  .landscapeFrame {
+    width: 100dvh;
+    height: 100dvw;
+    transform-origin: top left;
+    transform: translateX(100dvw) rotate(90deg);
+  }
+}
+.lobby > .variantPicker {
+  position: absolute;
+  right: var(--edge);
+  bottom: calc(23vh + 6vh);
+  width: clamp(338px, 29vw, 470px);
+  background: linear-gradient(118deg, #091823fa, #0e2638dd);
+  border-left: 3px solid #71f3d0;
+  padding: 16px;
+  box-shadow: 0 8px 40px #020d1d44;
+}
+.variantTabs {
+  display: flex;
+  gap: 5px;
+}
+.variantTabs button {
+  flex: 1;
+  border-bottom: 2px solid #ffffff2a;
+  color: #c7d6de;
+  font-size: 14px;
+  font-weight: 700;
+  gap: 5px;
+  padding: 10px 2px;
+  white-space: nowrap;
+}
+.variantTabs [aria-pressed="true"] {
+  background: linear-gradient(#71f3d005, #71f3d027);
+  color: #91ffe1;
+  border-color: #71f3d0;
+}
+.variantPicker p,
+.traits p {
+  color: #c4d3dc;
+  font-size: 14px;
+  margin: 10px 0;
+  line-height: 1.6;
+}
+.traitOpen {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  background: #15374988;
+  padding: 8px 10px;
+  font-size: 14px;
+}
+.traitOpen strong {
+  color: var(--y);
+}
+.traits b {
+  display: block;
+  font-size: 14px;
+  margin: 14px 0 8px;
+  color: #71f3d0;
+}
+.traits .tabs button {
+  padding: 10px;
+}
+.room .variantPicker {
+  margin-top: 8px;
+}
+.hud .mutationInfo {
+  position: absolute;
+  top: calc(3% + clamp(96px, 13vw, 190px));
+  left: 1.7%;
+  padding: 8px 10px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.35;
+  max-width: 190px;
+  background: linear-gradient(90deg, #091823dd, #09182399);
+  border-left: 2px solid #71f3d0;
+}
+.mutationInfo b {
+  color: #71f3d0;
+}
+.mutationInfo strong {
+  color: #ffd876;
+}
+.mutationInfo.isMutant {
+  border-color: #d2a3ff;
+}
+.isMutant b {
+  color: #d2a3ff;
+}
+.mutationInfo i {
+  height: 4px;
+  background: #658297;
+}
+.mutationInfo u {
+  height: 100%;
+  display: block;
+  background: #71f3d0;
+}
+.hud .objectiveInfo,
+.hud .roundBoost,
+.hud .progressNews {
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 14px;
+  font-weight: 700;
+  width: max-content;
+  background: #091823dc;
+  border-left: 3px solid #d2a3ff;
+  padding: 6px 10px;
+  top: 19%;
+  color: #efcbff;
+}
+.hud .progressNews {
+  top: 72%;
+  color: #fff;
+  border-color: var(--y);
+}
+.hud .mistScreen {
+  inset: 0;
+  background: radial-gradient(circle, #8ca9ba11, #889eadd9 66%);
+  backdrop-filter: blur(1px);
+}
+.skills .advanced {
+  color: #edbeff;
+  border-color: #c199f9;
+}
+.draft {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 15%;
+  display: flex;
+  gap: 6px;
+  z-index: 2;
+}
+.draft strong {
+  position: absolute;
+  bottom: 105%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 13px;
+  color: #91ffe1;
+  background: #091823de;
+  padding: 3px 14px;
+  white-space: nowrap;
+}
+.draft button {
+  min-width: 150px;
+  display: grid;
+  background: #091823ed;
+  border-top: 2px solid #71f3d0;
+  text-align: left;
+  gap: 5px;
+  padding: 10px;
+}
+.draft b {
+  color: #91ffe1;
+  font-size: 16px;
+}
+.draft kbd {
+  margin-right: 8px;
+  color: var(--y);
+}
+.draft span {
+  font-size: 13px;
+  white-space: nowrap;
+}
+@media (max-width: 1050px) {
+  .lobby > .variantPicker {
+    width: 325px;
+    padding: 10px;
+  }
+  .bioLobby .intro p {
+    max-width: 42vw;
+  }
+}
+@media (orientation: landscape) and (max-height: 660px) {
+  .lobby > .variantPicker {
+    width: 40vw;
+    min-width: 275px;
+    padding: 8px;
+    bottom: 38vh;
+  }
+  .variantTabs button,
+  .traitOpen,
+  .variantPicker p {
+    font-size: 12px;
+  }
+  .traitOpen,
+  .variantTabs button {
+    padding: 6px 2px;
+  }
+  .variantPicker p {
+    margin: 5px 0;
+  }
+  .bioLobby .intro {
+    margin-bottom: 3vh;
+  }
+  .bioLobby .intro h1 {
+    font-size: 8.4vh;
+  }
+  .bioLobby .intro > p {
+    display: none;
+  }
+  .bioLobby .outbreakChoices button {
+    font-size: 12px;
+    padding: 6px 8px;
+    gap: 3px;
+  }
+  .bioLobby .outbreakChoices svg {
+    display: none;
+  }
+  .bioLobby .facts {
+    font-size: 12px;
+  }
+  .roomScene .room {
+    width: min(95%, 800px);
+    padding: 15px 22px;
+  }
+  .roomScene .room h2 {
+    font-size: 20px;
+    margin-bottom: 6px;
+  }
+  .roomScene .room small {
+    display: none;
+  }
+  .roomScene .room p {
+    font-size: 12px;
+    margin: 6px 0;
+  }
+  .roomScene .roomOptions,
+  .roomScene .tempo,
+  .roomScene .guide,
+  .roomScene .lootKey,
+  .roomScene .room form,
+  .roomScene .room .finish {
+    margin-top: 8px;
+  }
+  .roomScene .room .finish,
+  .roomScene .room form > * {
+    padding: 8px;
+  }
+}
+@media (orientation: landscape) and (max-width: 750px) {
+  .lobby > .variantPicker {
+    min-width: 0;
+    width: 42vw;
+  }
+  .variantTabs svg {
+    display: none;
+  }
+  .bioLobby .outbreakChoices {
+    gap: 3px;
+  }
+  .bioLobby .outbreakChoices button {
+    padding: 6px 4px;
+  }
+  .network {
+    padding: 5px;
+  }
+  .brand small {
+    display: none;
+  }
+  .brand {
+    font-size: 15px;
+  }
+  nav button {
+    font-size: 12px;
+    gap: 4px;
+  }
+  nav svg,
+  aside svg {
+    width: 17px;
+  }
+  .launch {
+    min-width: 160px;
+  }
+  .launch .map {
+    gap: 3px;
+  }
+  .launch .map svg:first-child {
+    display: none;
+  }
+}
+@media (pointer: coarse), (max-height: 560px) {
+  .hud .mutationInfo {
+    top: calc(3% + 87px);
+    font-size: 11px;
+    max-width: 150px;
+    gap: 1px;
+    padding: 4px 6px;
+  }
+  .hud .radar {
+    width: 84px;
+  }
+  .hud .vitals {
+    left: calc(3% + 84px);
+  }
+  .hud .objectiveInfo,
+  .hud .roundBoost,
+  .hud .progressNews {
+    font-size: 11px;
+    padding: 3px 5px;
+  }
+  .hud .objectiveInfo,
+  .hud .roundBoost {
+    top: 24%;
+  }
+  .hud .progressNews {
+    top: 62%;
+  }
+  .hud .centerMsg {
+    top: 30%;
+    font-size: 15px;
+  }
+  .hud .buff {
+    top: 15%;
+  }
+  .hud .feed {
+    pointer-events: none;
+    top: 23%;
+    font-size: 10px;
+  }
+  .hud .feed div:nth-child(n + 3) {
+    display: none;
+  }
+  .draft {
+    bottom: 5px;
+    left: 23%;
+    right: calc(3% + 239px);
+    transform: none;
+    gap: 3px;
+  }
+  .draft button {
+    min-width: 0;
+    flex: 1;
+    gap: 1px;
+    text-align: center;
+    padding: 5px 2px;
+    min-height: 54px;
+  }
+  .draft b {
+    font-size: 12px;
+  }
+  .draft span {
+    font-size: 10px;
+    white-space: normal;
+  }
+  .draft strong {
+    font-size: 10px;
+  }
+  .finger .advanced {
+    font-size: 11px;
+  }
+}
+@media (orientation: landscape) and (max-height: 365px) {
+  .lobby > .variantPicker {
+    padding: 4px;
+    bottom: 36vh;
+  }
+  .variantPicker p {
+    margin: 2px 0;
+    font-size: 11px;
+  }
+  .variantTabs button,
+  .traitOpen {
+    padding: 4px;
+  }
+  .bioLobby .intro small {
+    display: none;
+  }
+  .hud .buff {
+    top: 16%;
+  }
+  .hud .objectiveInfo,
+  .hud .roundBoost {
+    top: 25%;
+  }
+  .hud .centerMsg {
+    top: 32%;
+  }
+  .draft span {
+    display: none;
+  }
+  .draft button {
+    min-height: 38px;
+  }
+  .touch button:not(.shoot) {
+    width: 40px;
+    height: 40px;
+  }
+  .draft {
+    right: calc(3% + 203px);
+  }
+}

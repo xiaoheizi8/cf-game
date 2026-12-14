@@ -2,6 +2,8 @@ import { gear } from "./game";
 // Only the camera is local. All position, combat and pickup decisions come from the room.
 export function bindRoom(link, game) {
   let pendingLoad = false,
+    advanced = false,
+    pick = null,
     tap = false,
     heavy = false,
     pack = game.pack,
@@ -42,6 +44,13 @@ export function bindRoom(link, game) {
     }
     Object.assign(game, {
       charge: s.charge,
+      variant: s.variant,
+      buffs: s.buffs,
+      clouds: s.clouds,
+      remains: s.remains,
+      objective: s.objective,
+      options: s.options,
+      attack: s.attack,
       time: s.time,
       clock: s.clock,
       drops: s.drops,
@@ -54,6 +63,11 @@ export function bindRoom(link, game) {
     });
     if (me.team || me.hunter) game.aim = false;
     for (const [type, info] of s.events) {
+      if (type === "primary") chosen = 0;
+      if (type === "return") {
+        chosen = 0;
+        game.changed = 0;
+      }
       if (type === "infect") game.changed = s.clock + 2.5;
       game.emit(type, info);
     }
@@ -92,6 +106,15 @@ export function bindRoom(link, game) {
     skill = true;
     nextSend = 0;
   };
+  game.advanced = () => {
+    advanced = true;
+    nextSend = 0;
+  };
+  game.choose = (key) => {
+    pick = key;
+    if (key === "meteor") chosen = 0;
+    nextSend = 0;
+  };
   game.fire = () => {
     tap = true;
     nextSend = 0;
@@ -112,12 +135,15 @@ export function bindRoom(link, game) {
       aim: game.aim,
       load: pendingLoad,
       tap,
+      advanced,
+      pick,
       heavy,
       pack,
       transform,
       skill,
     });
-    pendingLoad = heavy = tap = transform = skill = false;
+    pick = null;
+    advanced = pendingLoad = heavy = tap = transform = skill = false;
   }
   game.step = (dt, state) => {
     send(performance.now(), state);
@@ -129,7 +155,8 @@ export function bindRoom(link, game) {
       }
   };
   game.idle = () => {
-    heavy = tap = transform = skill = false;
+    pick = null;
+    advanced = heavy = tap = transform = skill = false;
     send(0, {}, true);
   };
   link.receive = receive;

@@ -63,7 +63,7 @@ test("carrier scales with roster, health cost has a floor, regen restarts after 
   step(m, 3);
   assert.equal(p.hp, 575);
   m.damage(h, p, 30);
-  step(m, 3.9);
+  step(m, 4.9);
   assert.equal(p.hp, 545);
   step(m, 0.2);
   assert.equal(p.hp, 557);

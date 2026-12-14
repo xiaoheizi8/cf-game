@@ -35,6 +35,7 @@ export function attachRooms(server) {
         op: "room",
         code: r.code,
         map: r.map,
+        variant: r.variant,
         size: r.size,
         fill: r.fill,
         tempo: r.tempo,
@@ -83,6 +84,7 @@ export function attachRooms(server) {
           while (rooms.has(code));
           room = {
             code,
+            variant: [1, 2].includes(m.variant) ? m.variant : 0,
             size: m.size === 32 ? 32 : 16,
             fill: m.fill !== false,
             tempo: [0, 1, 2].includes(m.tempo) ? m.tempo : 1,
@@ -106,6 +108,8 @@ export function attachRooms(server) {
         const profile = {
           name,
           tempo: room.tempo,
+          trinket: [0, 1, 2].includes(m.trinket) ? m.trinket : 0,
+          strain: m.strain,
           packs:
             Array.isArray(m.packs) &&
             m.packs.length === 3 &&
@@ -135,7 +139,7 @@ export function attachRooms(server) {
         return fail("纯真人房间需满员，所有玩家准备后才能开始");
       const roster = new Map([...room.clients].map(([k, c]) => [k, c.profile]));
       if (room.fill) fillRoster(roster, room.size, room.tempo);
-      room.match = new Infection(roster, room.map);
+      room.match = new Infection(roster, room.map, Math.random, room.variant);
       for (const [uid, c] of room.clients)
         send(c.ws, { op: "start", state: room.match.snapshot(uid) });
     });

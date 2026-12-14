@@ -39,7 +39,15 @@ test(
       });
     }
     const host = await player();
-    host.send(JSON.stringify({ op: "create", size: 32, fill: false }));
+    host.send(
+      JSON.stringify({
+        op: "create",
+        size: 32,
+        fill: false,
+        variant: 1,
+        trinket: 1,
+      }),
+    );
     const { code } = await wait(host, "room");
     host.send(JSON.stringify({ op: "start" }));
     assert.match((await wait(host, "error")).message, /满员/);
@@ -53,6 +61,8 @@ test(
     host.send(JSON.stringify({ op: "start" }));
     for (const packet of await ready) {
       assert.equal(packet.state.units.length, 32);
+      assert.equal(packet.state.variant, 1);
+      assert.deepEqual(packet.state.drops, []);
       assert.ok(packet.state.units.every((p) => !p.bot && !p.team));
     }
   },

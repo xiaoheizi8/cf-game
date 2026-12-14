@@ -31,9 +31,16 @@ for (const size of [16, 32])
     assert.ok(m.units.slice(1).some((p) => p.z !== m.spawns[p.id].z));
     assert.equal(m.snapshot(0).time, 100.02);
     m.step(0.02);
-    assert.equal(m.units.filter((p) => p.carrier).length, size / 8);
+    assert.equal(m.units.filter((p) => p.carrier).length, size / 16);
     assert.equal(m.snapshot(0).time, 100);
-    assert.ok(m.units.filter((a) => a.team).every((p) => p.hp === 600));
+    assert.ok(
+      m.units
+        .filter((a) => a.team)
+        .every(
+          (p) =>
+            p.hp === (size === 16 ? 1200 : 1600) + (p.trinket === 1 ? 120 : 0),
+        ),
+    );
     m.input(0, { pack: 1 });
     assert.equal(m.snapshot(0).pack, 2);
     for (let j = 0; j < 5000 && m.winner == null; j++) m.step(0.02);

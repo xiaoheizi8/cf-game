@@ -1,3 +1,4 @@
+import { coolScale } from "./mutation.js";
 import { PREP, END, hunterLimit } from "./rules.js";
 // Combat rules shared by the offline simulation and the authoritative room.
 export const edge = {
@@ -46,10 +47,12 @@ export function unlock(g) {
     (left <= hunterLimit(g.all.length) || g.clock >= END - 25)
   );
 }
-export function activate(g) {
+export function activate(g, reward = false) {
   const p = g.me;
-  if (!unlock(g)) return false;
-  const enemies = g.opts.online ? g.all.filter((a) => a.team).length : 3;
+  if (!reward && !unlock(g)) return false;
+  const enemies = g.opts.online
+    ? g.all.filter((a) => a.team && !a.out).length
+    : 3;
   const hp = 220 + 25 * Math.min(15, enemies);
   Object.assign(p, {
     hunter: true,
@@ -86,12 +89,12 @@ export function cast(g, clear, dist) {
   if (!skillReady(g)) return false;
   const p = g.me,
     now = g.clock;
-  p.skillAt = now + skillFor(p).cool;
+  p.skillAt = now + skillFor(p).cool * coolScale(p);
   if (p.team) {
     p.hp -= 25;
     p.healing = 0;
     p.rush = now + 3;
-    p.healAt = now + 4;
+    p.healAt = now + 5;
     p.slow = 0;
     g.emit("rush", { amount: 25 });
   } else if (p.hunter) {
@@ -109,7 +112,7 @@ export function cast(g, clear, dist) {
         !clear(p, target, g.boxes)
       )
         continue;
-      g.hurt(p, target, 90);
+      g.hurt(p, target, p.elite === "blaze" ? 135 : 90, false, "pulse");
       if (!target.dead) {
         const dx = (target.x - p.x) / Math.max(d, 0.01),
           dz = (target.z - p.z) / Math.max(d, 0.01);
@@ -140,7 +143,7 @@ export function strike(a, b, damage, now, critical = false) {
   b.hp -= lost;
   b.armor = (b.armor || 0) - blocked;
   b.hitUntil = now + 0.14;
-  b.healAt = now + 4;
+  b.healAt = now + 5;
   b.healing = 0;
   b.taken = (b.taken || 0) + lost;
   b.absorbed = (b.absorbed || 0) + blocked;
