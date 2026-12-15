@@ -19,22 +19,31 @@ for (const [id, x, z, y] of [
   [5, 0, -14, 20],
   [6, 0, -13, 8],
   [7, 0, 14, 8],
+  [8, -16, 0, 4],
+  [8, 16, 0, 4],
+  [8, 0, -7, 4],
+  [9, -14, -3, 4],
+  [9, 14, 9, 4],
+  [9, 0, 5, 4],
 ])
-  test("walk a computed route to the roof on map " + id, () => {
-    const g = new Match({ ...initial, map: id }),
-      p = g.me,
-      end = { x, z, y };
-    assert.ok(g.guide.path(p, end).length > 20);
-    for (let i = 0; i < 1800; i++) {
-      const b = g.guide(p, end);
-      p.yaw = Math.atan2(b.x - p.x, p.z - b.z);
-      g.clock += 0.02;
-      updateWorld(g.world, g.clock, [p]);
-      g.control(0.02, { z: b === p ? 0 : 1 });
-    }
-    assert.ok(Math.hypot(x - p.x, y - p.y, z - p.z) < 0.2);
-    assert.ok(trace(g.world, p, { x, z, y: 0 }));
-  });
+  test(
+    "walk a computed route to the roof on map " + id + " at " + x + "," + z,
+    () => {
+      const g = new Match({ ...initial, map: id }),
+        p = g.me,
+        end = { x, z, y };
+      assert.ok(g.guide.path(p, end).length > 20);
+      for (let i = 0; i < 1800; i++) {
+        const b = g.guide(p, end);
+        p.yaw = Math.atan2(b.x - p.x, p.z - b.z);
+        g.clock += 0.02;
+        updateWorld(g.world, g.clock, [p]);
+        g.control(0.02, { z: b === p ? 0 : 1 });
+      }
+      assert.ok(Math.hypot(x - p.x, y - p.y, z - p.z) < 0.2);
+      assert.ok(trace(g.world, p, { x, z, y: 0 }));
+    },
+  );
 test("walk below a bridge and climb out at ground level", () => {
   const w = createWorld(5),
     p = { x: -22, z: 14.45, y: 0 };

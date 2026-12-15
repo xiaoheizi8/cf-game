@@ -6,19 +6,25 @@ import * as T from "three";
 
 import { level } from "./mutation.js";
 
-const assets = new Map();
+const assets = new Map(),
+  loads = new Map();
 export function preload() {
   const loader = new GLTFLoader();
-  for (const id of ["scout", "wraith", "warden"])
-    if (!assets.has(id)) {
-      assets.set(id, null);
-      loader.load(
-        "./" + id + ".glb",
-        (asset) => assets.set(id, asset),
-        undefined,
-        () => assets.delete(id),
-      );
-    }
+  for (const id of ["scout", "wraith", "warden"]) {
+    if (loads.has(id)) continue;
+    loads.set(
+      id,
+      loader
+        .loadAsync("./" + id + ".glb")
+        .then((asset) => {
+          assets.set(id, asset);
+        })
+        .catch(() => {
+          loads.delete(id);
+        }),
+    );
+  }
+  return Promise.all(loads.values());
 }
 function attach(group, asset, a, infected) {
   const body = clone(asset.scene),
@@ -55,10 +61,16 @@ function attach(group, asset, a, infected) {
   if (a.trinket === 3 && !infected && !a.hunter) tint.set(0xc0f6eb);
   mesh.material.color.set(0xffffff);
   mesh.material.onBeforeCompile = (shader) => {
+    shader.vertexShader =
+      "varying vec3 panelCoord;\n" +
+      shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\npanelCoord=position;",
+      );
     shader.uniforms.beacon = { value: primary };
     shader.uniforms.coat = { value: tint };
     shader.fragmentShader =
-      "uniform vec3 beacon; uniform vec3 coat;\n" +
+      "varying vec3 panelCoord; uniform vec3 beacon; uniform vec3 coat;\n" +
       shader.fragmentShader
         .replace(
           "#include <color_fragment>",
@@ -74,7 +86,11 @@ function attach(group, asset, a, infected) {
           "#include <roughnessmap_fragment>",
           `
  #include <roughnessmap_fragment>
- roughnessFactor=mix(.78,.345,steelness);
+ float seamDensity=1.-smoothstep(.001,.007,length(fwidth(panelCoord)));
+ float knit=sin((panelCoord.x+panelCoord.y)*890.)*cos((panelCoord.y-panelCoord.z)*740.);
+ float weave=knit*seamDensity*(1.-steelness)*(1.-led);
+ diffuseColor.rgb*=1.+.18*weave;
+ roughnessFactor=mix(.81,.29,steelness)+.07*weave;
  `,
         )
         .replace(
@@ -167,7 +183,7 @@ export function pose(group, a, t, infected, near, gait, prop) {
   const asset = assets.get(infected ? "wraith" : a.hunter ? "warden" : "scout");
   const state = group.userData;
   group.children[4].visible = !gait.air;
-  if (a.dead) state.down ??= t;
+  if (a.dead) state.down ??= gait.down ?? t;
   else state.down = null;
   if (a.dead && t - state.down > 0.72) {
     group.visible = false;
@@ -185,9 +201,16 @@ export function pose(group, a, t, infected, near, gait, prop) {
     phase = gait.phase * 2 * Math.PI;
   const side = gait.side * gait.speed,
     land = gait.landing;
-  const hit = a.hitUntil > t ? 1 : 0,
+  const hit = Math.sin(
+      Math.PI * Math.min(1, Math.max(0, ((a.hitUntil || 0) - t) / 0.14)),
+    ),
+    morph = gait.morph || 0,
     aw = a.awakening > t ? Math.sin((a.awakening - t) * 2.24) : 0;
-  const down = a.dead ? Math.min(1, (t - state.down) * 2.5) : 0;
+  const fall = a.dead ? Math.min(1, Math.max(0, (t - state.down) * 2.05)) : 0;
+  const down = fall * fall * (3 - 2 * fall);
+  const stagger = (a.id % 2 ? 1 : -1) * hit;
+  const brace = gait.brake || 0;
+  const sprint = gait.sprint || 0;
   const swing = Math.max(
     0,
     (a.smash - t) / 0.36 || 0,
@@ -229,13 +252,34 @@ export function pose(group, a, t, infected, near, gait, prop) {
     Math.sin(t * (infected ? 3.6 : 2.2) + a.id * 1.3) * (1 - move) * (1 - down);
   b.Spine.position.y = 0.13 + 0.005 * breath;
   const left = legPose(gait, -1);
-  b.Pelvis.position.y = left.pelvis - 0.71 * down;
+  b.Pelvis.position.y = T.MathUtils.lerp(
+    left.pelvis - 0.12 * morph,
+    0.202,
+    down,
+  );
+  b.Pelvis.position.z = -0.055 * brace + 0.09 * hit;
+  if (infected) {
+    const rank = level(a) - 1;
+    const size = 1 + 0.076 * rank + (0.045 * Math.min(3, a.evo || 0)) / 3;
+    rig.body.scale.set(
+      size - 0.15 * morph,
+      1 - 0.12 * morph,
+      size + 0.08 * morph,
+    );
+    if (morph)
+      rig.mesh.material.emissive.lerp(shine.set(0x8d45dd), morph * 0.47);
+  }
   b.Pelvis.rotation.x = down * 1.54;
   // Let the hips follow a turn slightly later than the shoulders.
   b.Pelvis.rotation.y = gait.turn * (1 - down);
-  b.Pelvis.rotation.z = Math.sin(phase) * 0.037 * move * (1 - down);
+  b.Pelvis.rotation.z =
+    Math.sin(phase) * 0.037 * move * (1 - down) +
+    0.26 * down * (a.id % 2 ? 1 : -1);
   b.Spine.rotation.set(
-    (infected ? (a.runner || a.strain === 2 ? -0.36 : -0.21) : -0.02) -
+    (infected ? -0.155 - (gait.hunch || 0) : -0.02) -
+      0.39 * morph -
+      0.078 * sprint +
+      0.105 * brace -
       0.25 * (gait.crouch || 0) -
       move * gait.forward * 0.135 +
       hit * 0.24 +
@@ -244,7 +288,10 @@ export function pose(group, a, t, infected, near, gait, prop) {
     Math.sin(phase) * 0.095 * move * gait.forward +
       0.1 * gait.side * move -
       gait.turn * 0.84,
-    -0.039 * Math.max(-6, Math.min(6, side)) + 0.02 * Math.sin(t * 3),
+    -0.039 * Math.max(-6, Math.min(6, side)) +
+      0.02 * Math.sin(t * 3) +
+      stagger * 0.19 -
+      0.22 * down,
   );
   if (!action && armed) b.Spine.rotation.x += (a.pitch || 0) * 0.42;
   if (action) {
@@ -256,9 +303,13 @@ export function pose(group, a, t, infected, near, gait, prop) {
         action.hit * 0.19 + action.prep * 0.12,
       );
   }
+  b.Head.rotation.z = -0.1 * stagger + 0.19 * down;
   b.Head.rotation.y = (action ? -action.twist * 0.65 : 0) - gait.turn * 0.22;
   b.Head.rotation.x =
     (infected ? 0.14 : 0.03) +
+    0.17 * hit -
+    0.28 * morph +
+    0.12 * brace +
     0.16 * (gait.crouch || 0) +
     (a.pitch || 0) * 0.34;
   if (a.hunter) {
@@ -294,8 +345,14 @@ export function pose(group, a, t, infected, near, gait, prop) {
       } else mantle.rotation.z = s * (0.036 * move + 0.017 * breath);
     }
     const leg = s < 0 ? left : legPose(gait, s);
-    b[key + "Leg"].rotation.set(leg.hip, 0, leg.roll, "ZXY");
-    b[key + "Shin"].rotation.x = leg.knee;
+    b[key + "Leg"].rotation.set(
+      leg.hip * (1 - down) + down * (s > 0 ? 0.15 : 0.04),
+      0,
+      leg.roll + 0.17 * s * down,
+      "ZXY",
+    );
+    b[key + "Shin"].rotation.x =
+      leg.knee * (1 - down) - down * (s > 0 ? 0.29 : 0.1);
     b[key + "Foot"].rotation.set(
       leg.toe - leg.hip - leg.knee,
       0,
@@ -352,10 +409,15 @@ export function pose(group, a, t, infected, near, gait, prop) {
       b[key + "Arm"].rotation.set(
         (infected ? (a.carrier ? 0.81 : 0.48) : 0.44) +
           0.05 * breath -
-          0.55 * run * gait.forward +
+          0.55 * run * gait.forward * (gait.armSwing || 1) +
           (action ? 0 : swing) * (infected || a.hunter ? 1.36 : 0.88),
         0,
-        s * ((infected ? 0.34 : 0.12) + aw * 1.18 + (gait.air ? 0.34 : 0)) -
+        s *
+          ((infected ? 0.34 : 0.12) +
+            aw * 1.18 +
+            0.56 * morph +
+            0.43 * down +
+            (gait.air ? 0.34 : 0)) -
           0.27 * run * gait.side,
       );
       b[key + "Elbow"].rotation.set(infected ? 0.35 : 0.57, 0, 0);
@@ -494,7 +556,38 @@ export function gloves(shape) {
     }
     m.box(0, 0.064, -0.019, 0.092, 0.029, 0.061, 0x17222d, 0.18, 0, 0, 0.012);
     m.box(0, 0.08, -0.019, 0.043, 0.008, 0.009, 0xf0b550, 0.18);
-    pair.push(m.build());
+    for (const s of [-1, 1]) {
+      for (let j = 0; j < 6; j++)
+        m.box(
+          0.039 * s,
+          0.087,
+          0.215 + 0.019 * j,
+          0.005,
+          0.004,
+          0.012,
+          0xc1ccd1,
+          0,
+          s * 0.25,
+        );
+      m.box(
+        0.052 * s,
+        0.052,
+        -0.051,
+        0.013,
+        0.014,
+        0.063,
+        0x90a5bb,
+        0.08,
+        0,
+        0,
+        0.003,
+      );
+    }
+    for (let j = 0; j < 4; j++)
+      m.box((j - 1.5) * 0.033, 0.081, -0.082, 0.016, 0.004, 0.005, 0x63e8f6);
+    const glove = m.build();
+    glove.material.roughness = 0.48;
+    pair.push(glove);
   }
   return pair;
 }

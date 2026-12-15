@@ -25,6 +25,8 @@ export function orbital(scene, game, model) {
     0x45fff9,
     0xdd98ff,
     cyan,
+    0x49ebff,
+    0xff8939,
   ][id];
   const add = (mesh, x, y, z) => {
     scene.add(mesh);
@@ -309,6 +311,30 @@ export function orbital(scene, game, model) {
     }
     ring(hull, -5, 14, -23, 10, graphite, 61, 0.38);
     ring(led, -5, 14, -22.7, 10, tone, 80, 0.081);
+  } else if (id === 8) {
+    for (const s of sides) {
+      flyer(s * 19, 14, -18, 7, s, tone);
+      flyer(s * 12, 22, 14, 4, -s, pink);
+      ring(hull, 0, 15, s * 36, 12, graphite, 48, 0.86);
+      ring(led, 0, 15, s * 35.45, 12, ice, 48, 0.21);
+      ring(led, 0, 15, s * 35.45, 10.8, cyan, 38, 0.33, pi * 0.83, 0.28);
+      for (let i = -4; i <= 4; i++) flare.push([s * 3.5, 0.16, i * 5, tone]);
+    }
+  } else if (id === 9) {
+    for (const s of sides)
+      for (let j = -2; j <= 2; j++) {
+        const x = s * 34,
+          z = j * 14,
+          h = 11 + 7 * Math.cos(j * 5 + s);
+        b(x, h / 2, z, 7, h, 9, graphite);
+        for (let u = 1; u < h; u += 2) {
+          b(x - s * 3.5, u, z, 0.28, 0.32, 9, metal);
+          for (let i = -2; i < 3; i++)
+            if ((j + i + u) % 3 === 0)
+              l(x - s * 3.66, u + 0.53, z + i * 1.6, 0.15, 0.42, 1.2, tone);
+        }
+        flare.push([x, h, z, tone]);
+      }
   } else {
     for (const s of sides) {
       const z = 31.5 * s;

@@ -113,6 +113,7 @@ export function streaks(scene, game) {
       0.84,
     );
   }
+  let surfaceHit, lastFinish;
   let index = 0,
     last = 0,
     broken = 0;
@@ -141,19 +142,40 @@ export function streaks(scene, game) {
   return (t) => {
     marks.visible = lines.visible = !game.echo?.clip;
     if (!lines.visible) return;
+    if (game.surfaceHit && game.surfaceHit !== surfaceHit) {
+      const f = (surfaceHit = game.surfaceHit);
+      if (game.opts.bladeFx !== 0)
+        burst(
+          t,
+          f.x,
+          f.y,
+          f.z,
+          f.material === "metal" ? 0xffba51 : 0xdecdb6,
+          f.material === "metal" ? 26 : 12,
+          0.56,
+        );
+    }
     for (const f of game.floaters || [])
       if (f.id > last) {
         last = f.id;
         const h = game.bladeHit;
         const blade =
           game.opts.bladeFx !== 0 && h?.id === game.gun.id && t - h.t < 0.1;
-        const tint = blade
-          ? h.chain === 3 || h.heavy
-            ? 0xffda78
-            : styleFor(h.id, game.me)[5]
-          : f.critical
-            ? 0xff641e
-            : 0x69fcff;
+        if (blade && h.finisher && lastFinish !== h) {
+          lastFinish = h;
+          burst(t, f.x, f.y + 0.85, f.z, 0xffcc57, 48, 1.38);
+          burst(t, f.x, f.y + 1.55, f.z, 0x57eaff, 34, 0.82);
+        }
+        const tint =
+          blade && h.material === "shield"
+            ? 0x88aaff
+            : blade
+              ? h.chain === 3 || h.heavy
+                ? 0xffda78
+                : styleFor(h.id, game.me)[5]
+              : f.critical
+                ? 0xff641e
+                : 0x69fcff;
         burst(t, f.x, f.y + 1.4, f.z, tint, blade && h.heavy ? 31 : 20);
       }
     const w = game.world;

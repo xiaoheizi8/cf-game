@@ -7,7 +7,7 @@ import {
   swing,
 } from "./melee.js";
 import { PREP, heavyStats } from "./rules.js";
-import { height, breakPane } from "./world.js";
+import { height, breakPane, trace } from "./world.js";
 
 export function cancelMelee(g) {
   g.charge = 0;
@@ -122,6 +122,7 @@ function sample(g, cut, clear) {
   for (const { unit: b } of candidates) {
     if (g.done || (!wide && cut.contacts.size)) break;
     cut.contacts.add(b);
+    cut.material ??= b === device ? "metal" : b.armor > 0 ? "shield" : "body";
     if (b === device) g.objective.hitDevice(g, cut.damage);
     else {
       if (w.id === 15 && cut.heavy) b.slow = g.clock + 1.5;
@@ -132,6 +133,7 @@ function sample(g, cut, clear) {
         false,
         cut.heavy ? "heavy" : "melee",
       );
+      if (p.hunter && b.dead) cut.finisher = true;
     }
   }
   if (cut.contacts.size === before) return;
@@ -143,6 +145,8 @@ function sample(g, cut, clear) {
     };
   g.emit("bladeHit", {
     first: before === 0,
+    material: cut.material,
+    finisher: !!cut.finisher,
     id: w.id,
     count: cut.contacts.size,
     heavy: cut.heavy,
@@ -150,6 +154,44 @@ function sample(g, cut, clear) {
   });
 }
 
+function surface(g, cut) {
+  const p = g.me,
+    d = g.gun.range + (cut.heavy ? 0.32 : 0);
+  const point = {};
+  const w =
+    g.world ||
+    (g.contactWorld ??= {
+      floors: [],
+      solids: g.boxes.map((o) => ({ ...o, y: 0, h: 3.05 })),
+    });
+  const wall = trace(
+    w,
+    p,
+    {
+      x: p.x + Math.sin(p.yaw) * d,
+      z: p.z - Math.cos(p.yaw) * d,
+      y: height(p) + Math.tan(g.pitch) * d,
+      crouch: p.crouch,
+    },
+    0,
+    point,
+  );
+  if (!wall) return;
+  const stone =
+    [
+      "stone",
+      "foundation",
+      "ruin",
+      "house",
+      "church",
+      "hotel",
+      "room",
+      "basement",
+      "ground",
+    ].includes(wall.kind) ||
+    (!g.world && [1, 3].includes(g.opts.map));
+  g.emit("surface", { ...point, material: stone ? "stone" : "metal" });
+}
 function contact(g, cut) {
   const p = g.me,
     w = g.gun;
@@ -169,8 +211,10 @@ function contact(g, cut) {
   p.veil = p.shield = 0;
   p.flash = g.clock + 0.1;
   if (p.hunter) p.slash = g.clock + 0.28;
-  if (breakPane(g.world, p, g.pitch, w.range + (cut.heavy ? 0.32 : 0)))
+  if (breakPane(g.world, p, g.pitch, w.range + (cut.heavy ? 0.32 : 0))) {
     g.emit("glass");
+    cut.glass = true;
+  }
 }
 
 export function advanceSlash(g, dt, input, clear) {
@@ -186,6 +230,7 @@ export function advanceSlash(g, dt, input, clear) {
       const first = cut.yaw == null;
       if (first) contact(g, cut);
       if (first || cut.left >= -cut.span) sample(g, cut, clear);
+      if (first && !cut.glass && !cut.contacts.size && !p.bot) surface(g, cut);
       if (cut.left <= -cut.span || (!sweeps(w.id) && cut.contacts.size)) {
         if (!cut.contacts.size) g.streak = null;
         g.blade = null;

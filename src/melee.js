@@ -115,8 +115,13 @@ export function meleePose(a, id, t, hand = 1) {
     rise * (1 - smooth((after - (m.heavy ? 0.122 : 0.018)) / 0.34)) * force;
   const cross = rise * (0.53 + 0.47 * follow) * settle * force;
   const arc = cross - pull * 0.47;
-  const flip = !paired(id) && m.side < 0 && id !== 15 ? -1 : 1;
-  const reverse = flip < 0 && width > 0.6;
+  const hunter = id === -2;
+  const flourish = hunter && finisher ? Math.sin(Math.PI * follow) * settle : 0;
+  const flip =
+    (hunter && m.chain === 2) || (!paired(id) && m.side < 0 && id !== 15)
+      ? -1
+      : 1;
+  const reverse = !hunter && flip < 0 && width > 0.6;
   const handTravel = reverse
     ? (m.heavy
         ? prep * (1 - rise) + rise * 0.53
@@ -130,12 +135,13 @@ export function meleePose(a, id, t, hand = 1) {
     : (m.heavy ? 1 : rise) * (1 - smooth((after - 0.12) / 0.43));
   return {
     x: -hand * width * handTravel * 0.49,
-    y: 0.16 * drop * flip * (pull - cross) + hit * 0.147,
+    y: 0.16 * drop * flip * (pull - cross) + hit * 0.147 + flourish * 0.085,
     z: 0.065 * pull - reach * (0.22 * hit + 0.08 * cross),
     pitch: drop * flip * (0.48 * pull - 0.72 * cross) - 0.57 * hit,
     yaw: hand * width * (handTravel * 0.98 - 0.13 * hit),
-    roll: hand * roll * flip * (0.46 * pull - cross),
-    twist: hand * width * (0.32 * pull - 0.48 * handTravel),
+    roll: hand * roll * flip * (0.46 * pull - cross) + hand * flourish * 1.05,
+    twist:
+      hand * width * (0.32 * pull - 0.48 * handTravel) * flip + flourish * 0.45,
     hit,
     prep,
     tint: finisher ? 0xffda78 : tint,

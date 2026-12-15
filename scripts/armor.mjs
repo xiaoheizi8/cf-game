@@ -246,6 +246,44 @@ export function suit(kind, bones, parts, bone) {
   }
   for (const s of [-1, 1]) {
     const N = s < 0 ? "L" : "R";
+    // Inlaid cheek rails and optically separated lenses, bonded to the head.
+    if (scout) {
+      S(head, seam, s, -0.203, 0.027, 1.75, 0.036, 1.71, 0.009);
+      S(head, edge, s, -0.196, 0.069, 1.688, 0.121, 1.71, 0.007);
+      for (let j = 0; j < 3; j++)
+        S(
+          head,
+          trim,
+          s,
+          -0.196,
+          0.093 + j * 0.01,
+          1.722,
+          0.101 + j * 0.01,
+          1.74,
+          0.004,
+        );
+    } else {
+      for (let i = 0; i < 3; i++) {
+        const y = 1.596 + i * 0.022;
+        S(
+          head,
+          ghost ? glow : edge,
+          s,
+          -0.211,
+          0.018 + i * 0.007,
+          y,
+          0.055 + i * 0.009,
+          y + 0.016,
+          0.005,
+        );
+      }
+    }
+    // Layered collar fasteners and a textile gusset above the waist.
+    S(sp, edge, s, -0.192, 0.092, 1.415, 0.163, 1.374, 0.009);
+    for (let j = 0; j < 4; j++) {
+      const y = 1.067 + j * 0.026;
+      S(sp, slate, s, -0.159, 0.048, y, 0.126, y + 0.017, 0.009);
+    }
     const mantle = bone(N + "Mantle", sp, 0.18 * s, 1.38, 0.18);
     if (!scout) {
       P(head, slate, s, -0.126, -0.082, [

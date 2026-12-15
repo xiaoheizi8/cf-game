@@ -1,3 +1,4 @@
+import { lastStand } from "./stage.js";
 import { Echo, observe, award } from "./echo";
 import { Results, Cinema } from "./AfterAction";
 import { styleFor } from "./melee.js";
@@ -79,6 +80,10 @@ export function tone(name, enabled = true, voice = 0) {
   ctx ??= new AudioContext();
   if (ctx.state === "suspended") ctx.resume().catch(() => {});
   const [base, dur, vol] = {
+    metal: [2360, 0.19, 0.086],
+    stone: [126, 0.092, 0.068],
+    shieldImpact: [1190, 0.21, 0.058],
+    finishBlade: [540, 0.43, 0.105],
     bladeHit: [740, 0.086, 0.066],
     heavyHit: [156, 0.18, 0.09],
     triple: [1780, 0.17, 0.075],
@@ -181,7 +186,8 @@ export function Radar({ game: g }) {
       ))}
       {g.drops.map(
         (d) =>
-          d.ready <= g.clock && (
+          d.ready <= g.clock &&
+          (!g.opts?.online || g.clock >= PREP) && (
             <path
               key={d.type}
               fill={supplies[d.type].color}
@@ -329,13 +335,15 @@ function BladeStatus({ g, w }) {
             (hit.heavy || hit.chain === 3 ? " strongContact" : "")
           }
         >
-          {hit.chain === 3
-            ? "三连斩"
-            : hit.chain === 2
-              ? "二连斩"
-              : hit.heavy
-                ? "重刀命中"
-                : "轻刀命中"}
+          {hit.finisher
+            ? "星潮终结"
+            : hit.chain === 3
+              ? "三连斩"
+              : hit.chain === 2
+                ? "二连斩"
+                : hit.heavy
+                  ? "重刀命中"
+                  : "轻刀命中"}
           {hit.count > 1 && " · 横扫 ×" + hit.count}
         </span>
       )}
@@ -349,6 +357,11 @@ function Hud({ g, input }) {
     net = g.opts.online;
   return (
     <div className="hud">
+      {lastStand(g) && (
+        <div className="lastStand">
+          <strong>最后幸存者</strong>
+        </div>
+      )}
       {net && t >= PREP - 5 && t < PREP && <div className="alarmEdge" />}
       {net && g.changed > t && <div key={g.changed} className="mutating" />}
       <div className="telemetry">
@@ -418,7 +431,7 @@ function Hud({ g, input }) {
       </div>
       {p.picked > t && (
         <div className="pickup" style={{ color: supplies[p.pickup].color }}>
-          ◆{" "}
+          ◆ {supplies[p.pickup].tier} ·{" "}
           {p.hunter && p.pickup === 2
             ? "猎手护盾补满"
             : p.hunter && p.full && p.pickup === 0
@@ -572,11 +585,26 @@ export default function Battle({ options, exit, save, replay, link }) {
       (type, b) => {
         if (["switch", "infect", "awaken", "return", "primary"].includes(type))
           game.bladeHit = null;
+        if (type === "surface") {
+          game.surfaceHit = { ...b, t: game.clock };
+          tone(b.material, options.volume);
+          return;
+        }
         if (type === "bladeHit") {
           game.bladeHit = { ...b, t: game.clock };
           if (b.first)
             tone(
-              b.chain === 3 ? "triple" : b.heavy ? "heavyHit" : type,
+              b.finisher
+                ? "finishBlade"
+                : b.chain === 3
+                  ? "triple"
+                  : b.material === "shield"
+                    ? "shieldImpact"
+                    : b.material === "metal"
+                      ? "metal"
+                      : b.heavy
+                        ? "heavyHit"
+                        : type,
               options.volume,
               b.id,
             );
@@ -663,7 +691,10 @@ export default function Battle({ options, exit, save, replay, link }) {
       lock();
     }
     function rotate(x, y) {
-      const s = options.sens * (touch ? 0.005 : 0.0024) * (1 / game.zoom);
+      const s =
+        options.sens *
+        (touch ? 0.005 : 0.0024) *
+        (game.zoom > 1 ? (options.scopeSens ?? 1) / game.zoom : 1);
       game.me.yaw += x * s;
       game.pitch = clamp(game.pitch - y * s, -1.15, 1.15);
     }
@@ -808,7 +839,7 @@ export default function Battle({ options, exit, save, replay, link }) {
           e.clientX - (innerWidth * custom[0]) / 100,
           e.clientY - (innerHeight * custom[1]) / 100,
         ) <
-          64 * (options.buttonSize || 1);
+          64 * (options.sizes?.stick ?? options.buttonSize ?? 1);
       if ((overStick || e.clientX < innerWidth * 0.4) && !stick)
         stick = { id: e.pointerId, x: e.clientX, y: e.clientY };
       else look = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -973,7 +1004,6 @@ export default function Battle({ options, exit, save, replay, link }) {
             <div
               className="touch"
               style={{
-                opacity: options.alpha || 1,
                 "--size": options.buttonSize || 1,
               }}
             >
@@ -1002,13 +1032,18 @@ export default function Battle({ options, exit, save, replay, link }) {
                 )}
               </button>
               {!g.gun.cap && (
-                <button className="strongHit" {...press("alt")}>
+                <button
+                  className="strongHit"
+                  style={controlStyle(options, "alt")}
+                  {...press("alt")}
+                >
                   重刀
                 </button>
               )}
               {g.canZoom && (
                 <button
                   className="zoomToggle"
+                  style={controlStyle(options, "zoom")}
                   aria-label="变倍"
                   onClick={() => g.toggleZoom()}
                 >
@@ -1017,24 +1052,30 @@ export default function Battle({ options, exit, save, replay, link }) {
               )}
               <button
                 aria-label="跳跃"
-                style={
-                  options.layout?.jump
-                    ? controlStyle(options, "jump")
-                    : undefined
-                }
+                style={controlStyle(options, "jump")}
                 {...press("jump")}
               >
                 <ArrowUp />
               </button>
               {!g.me.hunter && !(link && g.me.team) && (
                 <>
-                  <button onClick={() => action("KeyR")}>
+                  <button
+                    style={controlStyle(options, "reload")}
+                    aria-label="换弹"
+                    onClick={() => action("KeyR")}
+                  >
                     <RefreshCw />
                   </button>
-                  <button onClick={() => action("KeyQ")}>切换</button>
+                  <button
+                    style={controlStyle(options, "swap")}
+                    onClick={() => action("KeyQ")}
+                  >
+                    切换
+                  </button>
 
                   {g.canScope && (
                     <button
+                      style={controlStyle(options, "alt")}
                       aria-label={g.aim ? "退出瞄准" : "瞄准"}
                       onClick={() => (g.aim = !g.aim)}
                     >
@@ -1043,10 +1084,19 @@ export default function Battle({ options, exit, save, replay, link }) {
                   )}
                 </>
               )}
-              <button className="duck" aria-label="下蹲" {...press("crouch")}>
+              <button
+                className="duck"
+                style={controlStyle(options, "duck")}
+                aria-label="下蹲"
+                {...press("crouch")}
+              >
                 蹲
               </button>
-              <button className="examine" onClick={() => action("KeyI")}>
+              <button
+                className="examine"
+                style={controlStyle(options, "inspect")}
+                onClick={() => action("KeyI")}
+              >
                 检视
               </button>
             </div>

@@ -429,6 +429,64 @@
     right: calc(3% + 203px);
   }
 }
+.battle .skills.finger {
+  transform: none;
+  inset: 0;
+  pointer-events: none;
+}
+.battle .skills.finger button {
+  pointer-events: auto;
+  margin: 0;
+  min-height: 36px;
+  padding: 6px;
+  max-width: 132px;
+}
+.hud .lastStand {
+  inset: 0;
+  box-shadow: inset 0 0 9vmin #e6842845;
+  background: linear-gradient(90deg, #ffae3117, transparent 16% 84%, #ffae3117);
+}
+.lastStand strong {
+  position: absolute;
+  top: 13%;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  letter-spacing: 0.18em;
+  color: #ffdd7a;
+  background: #221508d6;
+  padding: 0.32em 1.4em;
+  font-size: clamp(11px, 1.7vh, 16px);
+  border-bottom: 2px solid #fbb345;
+}
+.battle:has(.lastStand) .chapter {
+  display: none;
+}
+.hud:has(.lastStand) .buff > span:first-child {
+  display: none;
+}
+.hud:has(.lastStand) .buff {
+  top: auto;
+  bottom: 20%;
+}
+.hud:has(.lastStand) .centerMsg {
+  display: none;
+}
+@media (max-height: 540px) {
+  .lastStand strong {
+    top: 15%;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lastStand strong {
+    animation: standPulse 1.4s ease-in-out infinite alternate;
+  }
+}
+@keyframes standPulse {
+  to {
+    box-shadow: 0 0 20px #ee8b3744;
+  }
+}
 .touchEditor {
   margin-top: 16px;
   color: #c8d8e1;
@@ -463,7 +521,19 @@
   font-size: 12px;
   touch-action: none;
 }
+.touchPlan button {
+  width: 8%;
+  padding: 0;
+  font-size: clamp(9px, 1.5vw, 11px);
+  white-space: nowrap;
+}
+.touchPlan button:first-child,
 .touchPlan button:nth-child(2) {
+  width: 10%;
+}
+.touchPlan button[aria-pressed="true"] {
+  z-index: 2;
+  box-shadow: 0 0 0 3px #ffe78d42;
   border-color: #ffd456;
   color: #ffd456;
 }

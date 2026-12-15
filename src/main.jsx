@@ -310,7 +310,7 @@ function Atlas({ map, set }) {
   return (
     <div className="atlas">
       <div className="mapChoices">
-        {[5, 6, 7, 0, 1, 2, 3, 4].map((i) => {
+        {[8, 9, 5, 6, 7, 0, 1, 2, 3, 4].map((i) => {
           const name = maps[i];
           return (
             <button
@@ -450,6 +450,24 @@ function Popup({ type, close, data, set }) {
               />
               {data.sens.toFixed(1)}
             </label>
+            {[
+              ["scopeSens", "开镜灵敏度", 0.2, 1.8],
+              ["shake", "动作震动", 0, 1],
+            ].map(([key, title, min, max]) => (
+              <label key={key} className="option">
+                <b>{title}</b>
+                <input
+                  type="range"
+                  aria-label={title}
+                  min={min}
+                  max={max}
+                  step=".05"
+                  value={data[key]}
+                  onChange={(e) => set({ [key]: +e.target.value })}
+                />
+                {Math.round(data[key] * 100)}%
+              </label>
+            ))}
             <div className="option">
               <b>游戏音效</b>
               <button onClick={() => set({ volume: !data.volume })}>

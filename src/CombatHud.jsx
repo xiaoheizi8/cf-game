@@ -1,3 +1,4 @@
+import { controlStyle } from "./Controls";
 import { rushCost, regen } from "./balance";
 import { Advanced } from "./MutationHud";
 import { PREP, hunterLimit } from "./rules";
@@ -61,13 +62,18 @@ export function Skills({ g }) {
   return (
     <div className={"skills " + (mobile ? "finger" : "")}>
       {ready && (
-        <button className="awaken" onClick={() => g.transform()}>
+        <button
+          className="awaken"
+          style={mobile ? controlStyle(g.opts, "power") : undefined}
+          onClick={() => g.transform()}
+        >
           <ChevronsUp size={20} />
           变身猎手{!mobile && <kbd>F</kbd>}
         </button>
       )}
       <button
         className="ability"
+        style={mobile ? controlStyle(g.opts, "ability") : undefined}
         disabled={!skillReady(g)}
         title={detail}
         onClick={() => g.ability()}

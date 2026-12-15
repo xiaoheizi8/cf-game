@@ -1,3 +1,4 @@
+import { skyworks } from "./skyworks.js";
 import * as T from "three";
 import { liftAt } from "./world.js";
 import { horizon } from "./horizon.js";
@@ -81,6 +82,7 @@ function signage(scene, text, x, y, z, wide, colour, rotation = 0) {
   plate.position.set(x, y, z);
   plate.rotation.y = rotation;
   scene.add(plate);
+  return plate;
 }
 function water(scene, x, z, w, d, c) {
   const mat = new T.ShaderMaterial({
@@ -123,10 +125,38 @@ export function district(scene, game, model) {
     t = m.tube,
     s = m.ball,
     lit = l.box;
-  const haze = hotel ? 0xe39482 : village ? 0x6577a0 : 0x29647e,
-    accent = hotel ? 0xff8664 : village ? 0xffae48 : turquoise,
-    stone = hotel ? 0xdac5b6 : village ? 0x868997 : 0x809baa,
-    floor = hotel ? 0xb99e94 : village ? 0x535c6c : 0x456076,
+  const haze =
+      id === 8
+        ? 0x9acdea
+        : id === 9
+          ? 0xb67357
+          : hotel
+            ? 0xe39482
+            : village
+              ? 0x6577a0
+              : 0x29647e,
+    accent =
+      id === 9 ? 0xff6a25 : hotel ? 0xff8664 : village ? 0xffae48 : turquoise,
+    stone =
+      id === 9
+        ? 0x896c61
+        : id === 8
+          ? 0xdce4f0
+          : hotel
+            ? 0xdac5b6
+            : village
+              ? 0x868997
+              : 0x809baa,
+    floor =
+      id === 9
+        ? 0x534549
+        : id === 8
+          ? 0x636f83
+          : hotel
+            ? 0xb99e94
+            : village
+              ? 0x535c6c
+              : 0x456076,
     trim = hotel ? 0x563549 : village ? 0x332f40 : 0x172d48;
   scene.fog = new T.FogExp2(haze, village ? 0.021 : 0.013);
   const skyTime = horizon(scene, id, Q),
@@ -157,7 +187,16 @@ export function district(scene, game, model) {
   }
   for (const o of w.floors) {
     const { x, z, y, d, w: wide, kind, grade, axis } = o;
-    if (kind === "stairs") {
+    if (kind === "skyglass") {
+      const pane = block({ ...o, h: 0.18, y: y - 0.18 }, 0x67cfea);
+      Object.assign(pane.material, {
+        transparent: true,
+        opacity: 0.48,
+        depthWrite: false,
+      });
+      for (let j = -2; j <= 2; j++)
+        lit(x + j, y - 0.05, z, 0.045, 0.1, d, 0x9ffcff);
+    } else if (kind === "stairs") {
       for (let i = 0; i < 20; i++) {
         const u = x - wide / 2 + 0.25 + i * 0.5;
         b(u, y - 2 + i * 0.2 + 0.02, z, 0.51, 0.24, d, stone);
@@ -198,6 +237,15 @@ export function district(scene, game, model) {
     }
     if (kind === "door") {
       const g = block(o, 0x385873);
+      const laser = new T.Mesh(
+        new T.BoxGeometry(wide, 0.036, 0.3),
+        new T.MeshBasicMaterial({ color: 0xff4755 }),
+      );
+      g.add(laser);
+      anim.push((time) => {
+        laser.visible = !(w.open & (1 << o.index));
+        laser.position.y = reduced ? 0 : Math.sin(time * 2.7 + o.index) * 1.12;
+      });
       anim.push(
         () =>
           (g.position.y = T.MathUtils.lerp(
@@ -378,11 +426,31 @@ export function district(scene, game, model) {
     }
   }
   if (hotel) {
+    const holo = signage(
+      scene,
+      "SOLARA   /   SKY SPA",
+      10.5,
+      5.95,
+      -9.44,
+      5,
+      "#63fff3",
+    );
+    Object.assign(holo.material, {
+      blending: T.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+    });
+    anim.push((time) => {
+      holo.position.y = 5.95 + (reduced ? 0 : 0.11 * Math.sin(time * 1.5));
+    });
     liquid.push(
       water(scene, 5.9, 4.7, 7.7, 7.6, 0x15cddd),
+      water(scene, -5.9, 4.7, 7.7, 7.6, 0x16b4c9),
       water(scene, 0, 6, 3.7, 3.7, 0x24bcee),
     );
     for (const j of [-1, 1]) {
+      b(-5.9, 0.04, 4.7 + j * 3.85, 7.9, 0.07, 0.18, white);
+      b(-5.9 + j * 3.9, 0.04, 4.7, 0.18, 0.07, 7.8, white);
       b(5.9, 0.04, 4.7 + j * 3.85, 7.9, 0.07, 0.18, white);
       b(5.9 + j * 3.9, 0.04, 4.7, 0.18, 0.07, 7.8, white);
       for (let i = 0; i < 5; i++) {
@@ -595,7 +663,13 @@ export function district(scene, game, model) {
     }
     t(-10, 0.44, 1, 1.15, 0.86, stone);
     t(-10, 0.91, 1, 0.91, 0.12, midnight);
-  } else {
+    // A bank of valley fog rolls over the lower path.
+    anim.push(
+      (time) =>
+        (scene.fog.density =
+          0.021 + (reduced ? 0 : 0.003 * Math.sin(time * 0.31))),
+    );
+  } else if (lab) {
     for (const j of [-1, 1]) {
       for (let i = -28; i < 30; i += 4) {
         b(i, 6, j * 30, 1, 13, 1, midnight);
@@ -681,6 +755,7 @@ export function district(scene, game, model) {
     anim.push((time) => (core.rotation.y = time));
     signage(scene, "ABYSS  /  07", 0, 7, 18.16, 10, "#7effff");
   }
+  if (id >= 8) skyworks({ id, scene, m, l, anim, add, signage, quality: Q });
   const solid = m.build();
   solid.receiveShadow = solid.castShadow = true;
   weathering(solid, Q);
@@ -736,18 +811,26 @@ export function district(scene, game, model) {
   return (time) => {
     const bio = game.bio && (!game.opts.online || time >= PREP),
       phase = 0.5 + 0.5 * Math.sin(time * 0.075);
-    const alert = bio && time % 21 < 4,
+    const pre = game.opts.online && time >= PREP - 5 && time < PREP;
+    const alert = pre || (bio && time % 21 < 4),
       storm = village && time % 17 < 0.23 && !reduced;
     skyTime.time.value = time;
-    skyTime.alarm.value = bio ? (alert ? 1 : 0.45) : 0;
-    emergency.color.set(bio ? 0xff3529 : accent);
-    emergency.intensity = alert ? 72 + 64 * Math.sin(time * 6) : 32;
-    if (sun) sun.intensity = storm ? 4.8 : (hotel ? 2.15 : 1.16) + phase * 0.65;
+    skyTime.alarm.value = alert ? 1 : bio ? 0.45 : 0;
+    emergency.color.set(bio || pre ? 0xff3529 : accent);
+    emergency.intensity = alert
+      ? 72 + (reduced ? 0 : 42 * Math.sin(time * 4))
+      : 32;
+    if (sun)
+      sun.intensity = storm
+        ? 4.8
+        : (hotel || id === 8 ? 2.15 : 1.16) + phase * 0.65;
     if (ambient) ambient.intensity = alert ? 1.26 : hotel ? 2.03 : 1.83;
     lights.material.color.set(alert ? 0xe85253 : 0xffffff);
     for (const fn of anim) fn(time);
     for (const u of liquid) u.value = time;
-    particles.material.color.set(bio ? 0xb1ff73 : lab ? turquoise : white);
+    particles.material.color.set(
+      bio ? 0xb1ff73 : id === 9 ? 0xffaf58 : lab ? turquoise : white,
+    );
     drift.value = reduced ? 0 : (village ? -6 : 0.76) * time;
   };
 }

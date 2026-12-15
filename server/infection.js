@@ -45,7 +45,9 @@ export class Infection {
           if (!profile.bot && events.length < 20)
             events.push([
               type,
-              type === "rush" || type === "bladeHit" ? obj : null,
+              type === "rush" || type === "bladeHit" || type === "surface"
+                ? obj
+                : null,
             ]);
         },
       );

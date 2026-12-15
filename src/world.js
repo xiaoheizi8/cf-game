@@ -87,6 +87,7 @@ export function createWorld(id) {
     slab(-14, -6.8, 12, 3, 4);
     slab(-9, -8, 2, 6, 4);
     slab(15, 1, 4, 24, 4);
+    slab(10.5, -9.5, 5, 3, 4, "skyglass");
     slab(19, 10, 5, 5, 4);
     slab(21, 4, 3, 8, 2, "slide", 0.5, "z");
     pads.push({ x: 0, z: 6 }, { x: -19, z: 6 });
@@ -112,6 +113,40 @@ export function createWorld(id) {
     pads.push({ x: 6, z: -10 }, { x: 17, z: 6 });
     lifts.push({ x: 6, z: -15, w: 4, d: 4 });
     wall(12, -16, 4, 6, 6, 0, "mill");
+  } else if (id === 8) {
+    // A pair of raised terminals linked above the service road.
+    for (const s of [-1, 1]) {
+      slab(s * 16, 0, 10, 16, 4, "apron");
+      slab(s * 16, 13, 4, 10, 2, "ramp", -0.4, "z");
+      slab(s * 16, -13, 4, 10, 2, "ramp", 0.4, "z");
+      wall(s * 17, 0, 3.6, 6, 4, 0, "column");
+      wall(s * 13, -3.5, 3, 0.5, 1.5, 4, "freight");
+      wall(s * 6, 10, 4, 2, 2, 0, "freight");
+      wall(s * 7, -8, 3, 4, 2.5, 0, "freight");
+      wall(s * 6, 2, 2, 2, 3.7, 0, "column");
+      lifts.push({ x: s * 22.5, z: 0, w: 3, d: 4 });
+      pads.push({ x: s * 9, z: 6 });
+    }
+    slab(0, 2, 22, 4, 4, "apron");
+    slab(0, -4, 4, 8, 4, "apron");
+    panel(0, -5, 3, 0.13, 4, "glass");
+  } else if (id === 9) {
+    building(-14, -3, 12, 10, 1, "ruin");
+    building(14, 9, 12, 8, 1, "ruin");
+    slab(-14, 7, 4, 10, 2, "ramp", -0.4, "z");
+    slab(14, 18, 4, 10, 2, "ramp", -0.4, "z");
+    slab(-4, 0, 8, 3, 4);
+    slab(0, 4, 3, 11, 4);
+    slab(4, 8, 8, 3, 4);
+    wall(0, 5, 1.5, 2, 3.8, 0, "column");
+    wall(5, -5, 4, 3, 2, 0, "ruin");
+    wall(16, -5, 4, 6, 5, 0, "tank");
+    wall(9, -16, 6, 3, 2, -4, "ruin");
+    wall(-6, 14, 4, 2, 1.65, 0, "car");
+    wall(3, 14, 4, 2, 1.65, 0, "car");
+    wall(-19, 14, 3, 4, 3.6, 0, "ruin");
+    lifts.push({ x: -22, z: -3, w: 4, d: 4 }, { x: 22, z: 9, w: 4, d: 4 });
+    pads.push({ x: -4, z: -3 }, { x: 4, z: 5 });
   } else {
     building(0, 14, 20, 8, 2, "lab");
     stairs(0, 19.5, 2);
@@ -134,23 +169,35 @@ export function createWorld(id) {
       .map((o) => ({ ...o, h: 0.22, y: o.y - 0.22 })),
   );
   const perches =
-    id === 5
+    id === 8
       ? [
-          { x: 0, y: 20, z: -16 },
-          { x: 15, z: 8, y: 4 },
-          { x: -22, z: 0, y: 4 },
+          { x: -16, z: 0, y: 4 },
+          { x: 16, z: 0, y: 4 },
+          { x: 0, z: -7, y: 4 },
         ]
-      : id === 6
+      : id === 9
         ? [
-            { x: 0, z: -13, y: 8 },
-            { x: 18, z: 1, y: 4 },
-            { x: -18, z: 1, y: 4 },
+            { x: -14, z: -3, y: 4 },
+            { x: 14, z: 9, y: 4 },
+            { x: 0, z: 5, y: 4 },
           ]
-        : [
-            { x: 0, z: 14, y: 8 },
-            { x: 0, z: -11, y: 4 },
-            { x: 17, z: 0, y: 4 },
-          ];
+        : id === 5
+          ? [
+              { x: 0, y: 20, z: -16 },
+              { x: 15, z: 8, y: 4 },
+              { x: -22, z: 0, y: 4 },
+            ]
+          : id === 6
+            ? [
+                { x: 0, z: -13, y: 8 },
+                { x: 18, z: 1, y: 4 },
+                { x: -18, z: 1, y: 4 },
+              ]
+            : [
+                { x: 0, z: 14, y: 8 },
+                { x: 0, z: -11, y: 4 },
+                { x: 17, z: 0, y: 4 },
+              ];
   const platforms = lifts.map((o) => ({
     ...o,
     y: -0.23,

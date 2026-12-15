@@ -74,6 +74,28 @@ export const fields = [
       [6, -15],
     ],
   },
+  {
+    name: "云端空港",
+    radius: 30,
+    code: "STRATUS",
+    route: "双翼浮台 · 货运栈桥 · 云海航道",
+    drops: [
+      [-10, 12],
+      [0, 0],
+      [10, -9],
+    ],
+  },
+  {
+    name: "废弃核城",
+    radius: 30,
+    code: "CINDER",
+    route: "断裂高架 · 冷却塔 · 余烬街区",
+    drops: [
+      [-9, 11],
+      [0, 0],
+      [9, -9],
+    ],
+  },
 ];
 export const maps = fields.map((f) => f.name);
 export const newDrops = (map = 0) =>

@@ -1,3 +1,5 @@
+import { transition, covered, opaqueWalls, delivery } from "./stage.js";
+import { PREP } from "./rules.js";
 import { observe } from "./echo";
 import { orbital } from "./orbital";
 import { horizon } from "./horizon.js";
@@ -1105,6 +1107,8 @@ export function field(scene, game) {
   let animate;
   const updateSky = (t) => {
     skyTime.time.value = t;
+    skyTime.alarm.value =
+      game.opts.online && t >= PREP - 5 && t < PREP + 2 ? 1 : 0;
     animate?.(t);
   };
   scene.fog = new T.Fog(
@@ -1582,13 +1586,44 @@ function crate(drop) {
     }),
   );
   beam.position.y = 2.26;
-  mesh.add(beacon, ring, beam);
+  const sail = new T.Mesh(
+    new T.SphereGeometry(0.96, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2),
+    new T.MeshBasicMaterial({
+      color,
+      side: T.DoubleSide,
+      transparent: true,
+      opacity: 0.68,
+    }),
+  );
+  sail.scale.y = 0.4;
+  sail.position.y = 1.77;
+  mesh.add(beacon, ring, beam, sail);
+  for (let i = 0; i < drop.type; i++) {
+    const band = ring.clone();
+    band.scale.setScalar(1.12 + i * 0.12);
+    mesh.add(band);
+  }
   mesh.position.set(drop.x, 0, drop.z);
   return mesh;
 }
 // Reuse effect meshes across frames, including simultaneous pulses in a room.
 function effects(scene) {
   const pool = [];
+  // Persistent shields use a single instance batch. Reserve full-height
+  // expanding volumes for short skill events so groups stay readable.
+  const shields = new T.InstancedMesh(
+    new T.RingGeometry(0.58, 0.625, 28).rotateX(-Math.PI / 2),
+    new T.MeshBasicMaterial({
+      color: 0x49bcff,
+      transparent: true,
+      opacity: 0.66,
+      depthWrite: false,
+      side: T.DoubleSide,
+    }),
+    32,
+  );
+  shields.frustumCulled = false;
+  scene.add(shields);
   function ring() {
     const group = new T.Group();
     const mat = new T.MeshBasicMaterial({
@@ -1617,6 +1652,7 @@ function effects(scene) {
   const dummy = new T.Object3D();
   return (units, t) => {
     let index = 0;
+    shields.count = 0;
     for (const a of units) {
       if (a.dead) continue;
       const warning = a.windup > t,
@@ -1624,7 +1660,11 @@ function effects(scene) {
         pulse = a.pulse > t,
         awaken = a.awakening > t,
         rush = a.rush > t;
-      if (!(warning || blast || pulse || awaken || rush || a.armor)) continue;
+      if (a.armor && !a.air && !a.jump && shields.count < 32) {
+        dummy.matrix.makeTranslation(a.x, height(a) + 0.04, a.z);
+        shields.setMatrixAt(shields.count++, dummy.matrix);
+      }
+      if (!(warning || blast || pulse || awaken || rush)) continue;
       const effect = (pool[index] ??= ring());
       index++;
       effect.visible = true;
@@ -1632,7 +1672,7 @@ function effects(scene) {
       effect.position.set(point.x, height(point) + 0.04, point.z);
       const [rim, disc, wall, sparks] = effect.children;
       wall.material.blending = T.AdditiveBlending;
-      wall.material.wireframe = !!a.armor;
+      wall.material.wireframe = false;
       wall.rotation.y = t * 0.85;
       const color =
         warning || blast
@@ -1679,7 +1719,7 @@ function effects(scene) {
       for (const part of [disc, rim, wall]) part.material.color.set(color);
       rim.material.opacity = opacity;
       disc.material.opacity = opacity * (warning ? 0.36 : 0.1);
-      wall.material.opacity = opacity * (a.armor ? 0.55 : 0.25);
+      wall.material.opacity = opacity * (awaken ? 0.12 : 0.2);
       sparks.visible = !!(warning || pulse || awaken || blast || rush);
       if (sparks.visible) {
         for (let i = 0; i < 32; i++) {
@@ -1698,10 +1738,13 @@ function effects(scene) {
         sparks.frustumCulled = false;
       }
     }
+    shields.visible = shields.count > 0;
+    if (shields.visible) shields.instanceMatrix.needsUpdate = true;
     while (index < pool.length) pool[index++].visible = false;
   };
 }
 export async function arena(canvas, game, phase) {
+  const loadingActors = preload();
   await phase(0);
   const renderer = new T.WebGLRenderer({
     canvas,
@@ -1742,6 +1785,17 @@ export async function arena(canvas, game, phase) {
   const fx = effects(scene);
   const battleFx = game.opts.online ? encounter(scene, game, model) : null;
   const crates = game.drops.map(crate);
+  const ceilings = game.drops.map((d) => {
+    let h = 10;
+    for (const f of game.world?.floors || [])
+      if (
+        f.y > 0 &&
+        Math.abs(d.x - f.x) <= f.w * 0.5 + 1 &&
+        Math.abs(d.z - f.z) <= f.d * 0.5 + 1
+      )
+        h = Math.min(h, Math.max(0, f.y - 2.55));
+    return h;
+  });
   if (crates.length) scene.add(...crates);
   lights(arms);
   if (game.opts.quality) {
@@ -1769,7 +1823,6 @@ export async function arena(canvas, game, phase) {
     new T.MeshBasicMaterial({ color: 0x4dfcff }),
   );
   arms.add(meter);
-  preload();
   const hands = gloves(model);
   if (game.opts.skin) for (const hand of hands) finish(hand, game.opts.skin);
   const anchor = new T.Vector3();
@@ -1784,7 +1837,14 @@ export async function arena(canvas, game, phase) {
   let lastClip;
   let visualFov = 72,
     lean = 0;
-  const crowd = game.opts.online && game.all.length >= 24;
+  const labels = [];
+  const projected = new T.Vector3();
+  const cover = opaqueWalls(game.boxes);
+  const crowd =
+    game.opts.online && (game.opts.size === 32 || game.all.length >= 24);
+  const visible = [],
+    effectsList = [];
+  const shake = gentle ? 0 : (game.opts.shake ?? 0.7);
   const fidelity = ultra ? 48 : game.opts.quality ? 36 : 20;
   let resolution = 1,
     mark = performance.now(),
@@ -1819,9 +1879,33 @@ export async function arena(canvas, game, phase) {
     if (!props.has(key)) props.set(key, weapon(w, true, side));
     return props.get(key).clone();
   };
+  function prepareHands(w) {
+    if (guns.has(w.id)) return;
+    const dual = paired(w.id);
+    const parts = [-1, 1].map((side) => {
+      if (side < 0 && !dual) return null;
+      const mesh = weapon(w, false, dual ? side : 0);
+      if (w.id >= 0) finish(mesh, game.opts.skin);
+      arms.add(mesh);
+      return mesh;
+    });
+    guns.set(w.id, parts);
+  }
   await phase(3);
+  for (const item of game.kit) prepareHands(item);
+  if (game.bio) {
+    prepareHands(edge);
+    prepareHands(claw);
+  }
+  // Let slow connections keep the fallback rig, without delaying input indefinitely.
+  await Promise.race([
+    loadingActors,
+    new Promise((done) => setTimeout(done, 450)),
+  ]);
   await renderer.compileAsync(scene, camera);
-  let lastFrame;
+  await renderer.compileAsync(arms, eye);
+  let lastFrame,
+    warming = true;
   function draw() {
     const now = performance.now();
     if (!lastFrame) mark = now;
@@ -1832,7 +1916,7 @@ export async function arena(canvas, game, phase) {
       mark = now;
     }
     const ms = now - (lastFrame ?? now);
-    if (budget.sample(ms)) {
+    if (!warming && budget.sample(ms)) {
       resolution = budget.scale;
       resize();
     }
@@ -1853,15 +1937,35 @@ export async function arena(canvas, game, phase) {
     lastFrame = now;
     for (const a of actors) {
       const gait = gaits.get(a.id) || {};
-      gaits.set(a.id, advance(gait, a, dt));
+      const infected = game.bio && !!a.team;
+      gaits.set(a.id, advance(gait, a, dt, infected));
+      transition(gait, a, t, infected);
     }
     const watch = clip?.watch ?? (p.out ? observe(game) : null);
     const steps = gaits.get(p.id);
-    const moving = gentle || watch || p.dead || game.scoped ? 0 : steps.weight;
+    const moving = watch || p.dead || game.scoped ? 0 : steps.weight * shake;
+    const hit = game.bladeHit;
+    const elapsed = hit ? t - hit.t : 1;
+    const punch =
+      !clip &&
+      !watch &&
+      !p.dead &&
+      hit?.id === game.gun.id &&
+      elapsed >= 0 &&
+      elapsed < 0.18
+        ? Math.sin(elapsed * 56) *
+          (1 - elapsed / 0.18) ** 2 *
+          (hit.heavy ? 0.028 : 0.012) *
+          shake
+        : 0;
+    const mutate = clip || watch || p.dead ? 0 : steps.morph * shake;
     lean += (-steps.side * moving * 0.009 - lean) * (1 - Math.exp(-12 * dt));
     const bounce =
       moving * 0.013 * Math.cos(steps.phase * Math.PI * 4) -
-      (gentle || watch || p.dead || game.scoped ? 0 : steps.landing * 0.039);
+      (watch || p.dead || game.scoped
+        ? 0
+        : (steps.landing * 0.039 + steps.brake * 0.018) * shake) -
+      mutate * 0.108;
     camera.position.set(
       watch?.x ?? p.x,
       watch
@@ -1870,23 +1974,26 @@ export async function arena(canvas, game, phase) {
       watch?.z ?? p.z,
     );
     camera.rotation.set(
-      watch ? watch.pitch || 0 : game.pitch,
+      watch ? watch.pitch || 0 : game.pitch + punch - 0.052 * mutate,
       -(watch?.yaw ?? p.yaw),
-      lean,
+      lean + punch * 0.58 + mutate * 0.046,
       "YXZ",
     );
     battleFx?.(t);
     const targetFov = clip
       ? 72
-      : p.awakening > t && !gentle
-        ? 72 + 9 * Math.sin(Math.PI * Math.min(1, (p.awakening - t) / 1.4))
-        : p.rush > t
-          ? 81
-          : game.zoom > 1
-            ? T.MathUtils.radToDeg(
-                2 * Math.atan(Math.tan(Math.PI / 5) / game.zoom),
-              )
-            : 72;
+      : mutate > 0
+        ? 72 + mutate * 8
+        : p.awakening > t && shake > 0
+          ? 72 +
+            9 * shake * Math.sin(Math.PI * Math.min(1, (p.awakening - t) / 1.4))
+          : p.rush > t
+            ? 81
+            : game.zoom > 1
+              ? T.MathUtils.radToDeg(
+                  2 * Math.atan(Math.tan(Math.PI / 5) / game.zoom),
+                )
+              : 72;
     visualFov =
       game.scoped || gentle || visualFov < 71
         ? targetFov
@@ -1902,27 +2009,54 @@ export async function arena(canvas, game, phase) {
     );
     weather?.(t);
     district(t, gaits);
-    fx(
-      actors.filter((a) => !hidden(p, a, t)),
-      t,
-    );
+    effectsList.length = 0;
+    visible.length = 0;
+    for (const a of actors) {
+      if (hidden(p, a, t)) continue;
+      const gait = gaits.get(a.id);
+      if (a.dead && t - gait.down > 0.72) continue;
+      bounds.center.set(a.x, height(a) + 1.15, a.z);
+      const distance = camera.position.distanceTo(bounds.center);
+      const inView = frustum.intersectsSphere(bounds);
+      if (distance > 9 && (!inView || covered(camera.position, a, cover)))
+        continue;
+      effectsList.push(a);
+      if (a === watch || (!clip && a === p) || !inView) continue;
+      gait.distance = distance;
+      visible.push(a);
+    }
+    visible.sort((a, b) => gaits.get(a.id).distance - gaits.get(b.id).distance);
+    fx(effectsList, t);
     trails(t);
     crates.forEach((mesh, i) => {
-      mesh.visible = game.drops[i].ready <= t;
-      mesh.children[0].position.y = 1.4 + 0.12 * Math.sin(3 * t);
-      mesh.children[0].rotation.y = 2 * t;
+      const d = game.drops[i],
+        stage = d && delivery(d, t, game.opts.online, ceilings[i]);
+      mesh.visible = !!stage;
+      if (!stage) return;
+      const [marker, ring, beam, sail] = mesh.children;
+      mesh.position.y = stage.height;
+      mesh.rotation.z = stage.flying && !gentle ? 0.055 * Math.sin(t * 5) : 0;
+      marker.visible = beam.visible = !stage.flying;
+      sail.visible = stage.flying;
+      ring.position.y = 0.025 - stage.height;
+      ring.scale.setScalar(1 + (gentle ? 0 : stage.land * 0.72));
+      beam.material.opacity = 0.09 + stage.land * 0.27;
+      marker.position.y = 1.4 + 0.12 * Math.sin(3 * t);
+      marker.rotation.y = 2 * t;
     });
     for (const b of bots.values()) b.visible = false;
-    let rigsLeft = crowd ? 3 : 8;
-    for (let i = clip ? 0 : 1; i < actors.length; i++) {
-      const a = actors[i];
-      bounds.center.set(a.x, height(a) + 1.15, a.z);
-      if (watch === a || hidden(p, a, t) || !frustum.intersectsSphere(bounds))
-        continue;
-      const distance = camera.position.distanceTo(bounds.center);
+    let rigsLeft = crowd ? 4 : 8;
+    labels.length = 0;
+    const maxRigs =
+      crowd && !game.scoped
+        ? Math.round((ultra ? 16 : game.opts.quality ? 12 : 8) * resolution)
+        : 32;
+    for (let i = 0; i < visible.length; i++) {
+      const a = visible[i];
+      const distance = gaits.get(a.id).distance;
       const infected = game.bio && !!a.team;
       const key =
-        (game.opts.online ? a.id : i) * 64 +
+        a.id * 64 +
         (game.opts.online
           ? a.elite
             ? 30 + ["guard", "blaze", "mist", "phantom"].indexOf(a.elite) * 6
@@ -1956,6 +2090,26 @@ export async function arena(canvas, game, phase) {
         a.boss ||
         a.runner ||
         a.hitUntil + 1.5 > t;
+      if (label.visible && !a.dead) {
+        projected
+          .set(a.x, height(a) + 2.38, a.z)
+          .applyMatrix4(camera.matrixWorldInverse);
+        const depth = -projected.z;
+        const k = Math.min(1, distance / 5) / Math.max(0.2, depth);
+        const gait = gaits.get(a.id);
+        gait.lx = projected.x / depth;
+        gait.ly = projected.y / depth;
+        gait.lw = k * (a.carrier ? 0.94 : 0.8);
+        gait.lh = k * 0.19;
+        label.visible =
+          depth > 0 &&
+          !labels.some(
+            (q) =>
+              Math.abs(gait.lx - q.lx) < gait.lw + q.lw &&
+              Math.abs(gait.ly - q.ly) < gait.lh + q.lh,
+          );
+        if (label.visible) labels.push(gait);
+      } else label.visible = false;
       if (label.visible) {
         if (!label.isSprite) {
           bot.remove(label);
@@ -1991,7 +2145,7 @@ export async function arena(canvas, game, phase) {
       bot.visible = true;
       const gait = gaits.get(a.id);
       bot.position.set(a.x, height(a), a.z);
-      bot.rotation.y = -a.yaw;
+      bot.rotation.y = -gait.facing;
       bot.children[1].rotation.x =
         Math.cos(gait.phase * Math.PI * 2) * gait.weight * 0.55 * gait.forward;
       bot.children[2].rotation.x = -bot.children[1].rotation.x;
@@ -2005,9 +2159,16 @@ export async function arena(canvas, game, phase) {
         fidelity * (crowd ? 0.8 : 1) * Math.max(0.7, resolution);
       const near =
         game.scoped ||
-        distance < threshold + (bot.userData.rig?.body.visible ? 1.6 : 0);
+        distance < 8 ||
+        (i < maxRigs &&
+          distance < threshold + (bot.userData.rig?.body.visible ? 1.6 : 0));
       const articulated =
-        near && (bot.userData.rig || distance < 8 || rigsLeft-- > 0);
+        near && (bot.userData.rig || distance < 3 || rigsLeft-- > 0);
+      const body = bot.userData.rig?.body;
+      if (body) {
+        if (articulated && !body.parent) bot.add(body);
+        if (!articulated && body.parent) body.removeFromParent();
+      }
       pose(bot, a, t, infected, !!articulated, gait, prop);
       if (bot.userData.rig)
         bot.userData.rig.mesh.castShadow =
@@ -2022,16 +2183,7 @@ export async function arena(canvas, game, phase) {
     if (p.dead || game.scoped || clip) return;
     const w = game.gun;
     const dual = paired(w.id);
-    if (!guns.has(w.id)) {
-      const parts = [-1, 1].map((side) => {
-        if (side < 0 && !dual) return null;
-        const mesh = weapon(w, false, dual ? side : 0);
-        if (w.id >= 0) finish(mesh, game.opts.skin);
-        arms.add(mesh);
-        return mesh;
-      });
-      guns.set(w.id, parts);
-    }
+    prepareHands(w);
     guns.forEach((parts, id) =>
       parts.forEach((m) => {
         if (m) m.visible = id === w.id;
@@ -2057,7 +2209,8 @@ export async function arena(canvas, game, phase) {
       Math.sin(t * 2.8) * 0.0024 +
       Math.cos(phase * 2) * pace * 0.009 -
       0.032 * stride.landing +
-      (stride.air ? 0.014 : 0);
+      (stride.air ? 0.014 : 0) +
+      mutate * 0.096;
     const offset = Math.min(1, eye.aspect / 0.98);
     blades.forEach((drawBlade, i) =>
       drawBlade(
@@ -2195,10 +2348,26 @@ export async function arena(canvas, game, phase) {
         );
       }
       hand.material.emissive.set(w === claw ? 0x184726 : dual ? 0x092b44 : 0);
+      if (steps.morph) {
+        hand.material.emissive
+          .set(w === claw ? 0xad44fc : 0x34caff)
+          .multiplyScalar(0.52 * steps.morph);
+        hand.rotation.z += (i ? 1 : -1) * mutate * 0.45;
+      }
     });
     renderer.clearDepth();
     renderer.render(arms, eye);
   }
+  // Stage the first visible rigs and texture uploads behind the loading screen.
+  draw();
+  await phase(3);
+  if (crowd) {
+    draw();
+    await phase(3);
+  }
+  frames = 0;
+  warming = false;
+  lastFrame = undefined;
   return {
     draw,
     gaits,
@@ -2208,8 +2377,12 @@ export async function arena(canvas, game, phase) {
         m.geometry.dispose();
         m.material.dispose();
       }
-      for (const b of bots.values()) if (!b.parent) scene.add(b);
       sun.shadow.dispose();
+      for (const bot of bots.values()) {
+        if (!bot.parent) scene.add(bot);
+        const body = bot.userData.rig?.body;
+        if (body && !body.parent) bot.add(body);
+      }
       dispose(arms, renderer);
       dispose(scene, renderer);
     },

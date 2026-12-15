@@ -1,3 +1,4 @@
+import { lastStand } from "./stage.js";
 import { PREP } from "./rules.js";
 import { hidden } from "./mutation.js";
 export function soundscape(context, game) {
@@ -15,7 +16,7 @@ export function soundscape(context, game) {
   noise.buffer = buffer;
   noise.loop = true;
   filter.type = "lowpass";
-  filter.frequency.value = [350, 240, 100, 520, 450, 460, 2700, 140][
+  filter.frequency.value = [350, 240, 100, 520, 450, 460, 2700, 140, 560, 230][
     game.opts.map
   ];
   gain.gain.value = 0.041;
@@ -46,6 +47,10 @@ export function soundscape(context, game) {
     lastObjective,
     lastDeath,
     infected = false;
+  const melody = [110, 165, 220, 247, 196, 165, 147, 123.47];
+  let phrase = -1,
+    lastRank,
+    wasSolo = false;
   let beat = -1,
     chime = 4;
   function foot(gait, vol, pan, ghost, actor) {
@@ -65,7 +70,9 @@ export function soundscape(context, game) {
         ? 1830
         : actor.y < 0
           ? 410
-          : [1200, 950, 1430, 480, 1520, 1090, 670, 1650][game.opts.map] || 900;
+          : [1200, 950, 1430, 480, 1520, 1090, 670, 1650, 1920, 720][
+              game.opts.map
+            ] || 900;
     env.gain.setValueAtTime(vol * impact * 0.45, now);
     env.gain.exponentialRampToValueAtTime(0.0001, now + 0.105);
     src.connect(lp).connect(env);
@@ -93,6 +100,24 @@ export function soundscape(context, game) {
         return;
       }
       lastDeath = false;
+      const solo = lastStand(game);
+      if (solo) {
+        const step = Math.floor(t * 3.25);
+        if (step !== phrase) {
+          phrase = step;
+          const f = melody[step % melody.length];
+          ping(f, 0.16, 0.35, 0.19);
+          if (step % 2 === 0) ping(step % 4 ? 82 : 55, 0.24, 0.36, -0.12);
+          if (!wasSolo || step % 8 === 0) ping(440, 0.11, 1.34, -0.44);
+        }
+      }
+      wasSolo = solo;
+      const rank = p.hunter ? 10 : p.team && game.bio ? 1 + (p.evo || 0) : 0;
+      if (rank && rank !== lastRank) {
+        const notes = p.hunter ? [294, 440, 587, 880] : [164, 123, 82, 55];
+        notes.forEach((n, i) => ping(n, 0.25, 0.54, 0, i * 0.093));
+      }
+      lastRank = rank;
       if (game.medal && game.medal !== lastMedal) {
         lastMedal = game.medal;
         const base = 260 + Math.min(6, game.chain || 1) * 51;
@@ -110,8 +135,10 @@ export function soundscape(context, game) {
         ping(124, 0.31, 1.7, 0.72, 0.66);
       }
 
-      if (t > chime) {
-        const note = [246, 196, 110, 349, 440, 392, 220, 130][game.opts.map];
+      if (!solo && t > chime) {
+        const note = [246, 196, 110, 349, 440, 392, 220, 130, 330, 147][
+          game.opts.map
+        ];
         ping(note, 0.096, 2.6, -0.45);
         ping(note * 1.5, 0.071, 1.9, 0.57, 0.21);
         chime = t + 13;

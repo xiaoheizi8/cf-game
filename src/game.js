@@ -65,9 +65,19 @@ export const effects = {
   11: "两档变倍，裂变脉冲可贯穿两名敌人，第二个目标承受 60% 伤害。",
 };
 export const supplies = [
-  { name: "医疗", color: "#52edac", effect: "恢复 50 生命" },
-  { name: "超载", color: "#ffc33d", effect: "伤害提升 50% · 10 秒" },
-  { name: "能源", color: "#53ceff", effect: "弹药补满且不消耗 · 12 秒" },
+  { tier: "基础", name: "医疗", color: "#52edac", effect: "恢复 50 生命" },
+  {
+    tier: "稀有",
+    name: "超载",
+    color: "#ffc33d",
+    effect: "伤害提升 50% · 10 秒",
+  },
+  {
+    tier: "史诗",
+    name: "能源",
+    color: "#53ceff",
+    effect: "弹药补满且不消耗 · 12 秒",
+  },
 ];
 const optics = { 1: [3], 11: [2, 4] };
 export const gear = [
@@ -115,6 +125,8 @@ export const initial = {
   map: 0,
   level: 1,
   sens: 1,
+  scopeSens: 1,
+  shake: 0.7,
   volume: true,
   loadout: [0, 3, 5],
   packs: defaults,

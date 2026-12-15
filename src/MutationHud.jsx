@@ -1,3 +1,4 @@
+import { controlStyle } from "./Controls";
 import { castCost } from "./balance";
 import React from "react";
 import {
@@ -90,6 +91,7 @@ export function Advanced({ g }) {
   return (
     <button
       className="advanced"
+      style={g.opts.touch ? controlStyle(g.opts, "power") : undefined}
       disabled={!canCast(p, t)}
       onClick={() => g.advanced()}
     >

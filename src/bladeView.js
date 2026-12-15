@@ -1,3 +1,4 @@
+import { bladeTime } from "./stage.js";
 import * as T from "three";
 import { meleePose, paired } from "./melee.js";
 
@@ -42,15 +43,29 @@ export function bladeView(scene, side, fx) {
   ribbon.frustumCulled = false;
   ribbon.visible = false;
   scene.add(ribbon);
+  const motes = new T.InstancedMesh(
+    new T.OctahedronGeometry(0.006),
+    new T.MeshBasicMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+    }),
+    fx === 2 ? 24 : 12,
+  );
+  motes.frustumCulled = false;
+  motes.visible = false;
+  scene.add(motes);
   const sample = new T.Object3D(),
     point = new T.Vector3();
   return (model, w, p, t, offset, bob, sway, drawIn, impact) => {
-    ribbon.visible = false;
+    ribbon.visible = motes.visible = false;
     if (!model) return;
+    const clock = t;
+    if (fx) t = bladeTime(t, p.motion, impact);
     const pose = meleePose(p, w.id, t, side);
     place(model, w.id, side, pose, offset, bob, sway);
     if (fx && pose && impact?.id === w.id && impact.t >= p.motion.start) {
-      const kick = Math.max(0, 1 - Math.abs(t - impact.t) / 0.105) ** 2;
+      const kick = Math.max(0, 1 - Math.abs(clock - impact.t) / 0.105) ** 2;
       model.position.z += kick * (impact.heavy ? 0.062 : 0.034);
       model.rotation.z += side * kick * 0.075;
     }
@@ -61,6 +76,25 @@ export function bladeView(scene, side, fx) {
       .multiplyScalar(
         0.035 + 0.26 * (pose?.prep || 0) + 0.35 * (pose?.hit || 0),
       );
+    if (fx && pose?.prep > 0 && drawIn < 0.25) {
+      motes.visible = true;
+      motes.material.color.set(pose.tint);
+      motes.material.opacity = pose.prep * 0.9;
+      motes.position.copy(model.position);
+      motes.quaternion.copy(model.quaternion);
+      for (let i = 0; i < motes.count; i++) {
+        const a = t * 7 + i * 2.4,
+          r = (t * 2.7 + i * 0.618) % 1,
+          d = 0.018 + 0.133 * (1 - r);
+        sample.position.set(d * Math.cos(a), d * Math.sin(a), -0.12 - 0.27 * r);
+        sample.scale.setScalar(0.65 + r);
+        sample.scale.z *= 2;
+        sample.updateMatrix();
+        motes.setMatrixAt(i, sample.matrix);
+      }
+      motes.instanceMatrix.needsUpdate = true;
+      sample.scale.setScalar(1);
+    }
     if (!fx || !pose?.trail || drawIn > 0.25) return;
     ribbon.visible = true;
     material.color.set(pose.tint);
