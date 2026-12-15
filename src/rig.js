@@ -1,4 +1,3 @@
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { meleePose, paired, styleFor } from "./melee.js";
 import { legPose } from "./stride.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -25,59 +24,117 @@ function attach(group, asset, a, infected) {
   const body = clone(asset.scene),
     mesh = body.getObjectByProperty("isSkinnedMesh", true);
   mesh.material = mesh.material.clone();
-  const tint = infected
-    ? [0xcc85fb, 0x58eaff, 0xff8054, 0xffc548, 0x62fc9e, 0x9e97ff][
-        a.strain ?? 0
-      ]
-    : a.team
-      ? 0xff6e61
+  const primary = new T.Color(
+    infected
+      ? [0xce89ff, 0x61ebff, 0xff6840, 0xffbf55, 0x46ff97, 0x9a93ff][
+          a.strain ?? 0
+        ]
       : a.hunter
-        ? 0xffcd66
-        : 0x76caff;
-  mesh.material.color.set(tint).lerp(new T.Color(0xffffff), 0.24);
-  if (a.skin && !infected && !a.hunter)
-    mesh.material.color.lerp(
-      new T.Color([0xffffff, 0xffac67, 0x61f7ff, 0xe78aff][a.skin]),
-      0.67,
+        ? 0x4dffff
+        : a.team
+          ? 0xff5e50
+          : [0xffa827, 0xff6627, 0x1eebff, 0xe987ff][a.skin || 0],
+  );
+  const tint = new T.Color(
+    infected
+      ? 0x9c82c5
+      : a.hunter
+        ? 0xf2f9ff
+        : a.team
+          ? 0xff685a
+          : [0x72bcff, 0xffb068, 0x74e2ff, 0xd38dff][a.skin || 0],
+  );
+  if (a.carrier) primary.set(0xff4079);
+  if (a.boss) primary.set(0xff432d);
+  if (a.elite)
+    primary.set(
+      { mist: 0x48ffed, phantom: 0xe273ff, guard: 0xffc039, blaze: 0xff6234 }[
+        a.elite
+      ] ?? 0x41ffff,
     );
+  if (a.trinket === 3 && !infected && !a.hunter) tint.set(0xc0f6eb);
+  mesh.material.color.set(0xffffff);
   mesh.material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      "#include <opaque_fragment>",
-      `
-      float neon = smoothstep(.55,.92,max(vColor.r,max(vColor.g,vColor.b))-min(vColor.r,min(vColor.g,vColor.b)));
-      outgoingLight += neon * vColor.rgb * .68;
-      #include <opaque_fragment>
-    `,
-    );
+    shader.uniforms.beacon = { value: primary };
+    shader.uniforms.coat = { value: tint };
+    shader.fragmentShader =
+      "uniform vec3 beacon; uniform vec3 coat;\n" +
+      shader.fragmentShader
+        .replace(
+          "#include <color_fragment>",
+          `
+ #include <color_fragment>
+ vec3 dye=vColor.rgb;
+ float led=step(.902,max(dye.r,max(dye.g,dye.b)))*step(.84,max(dye.r,max(dye.g,dye.b))-min(dye.r,min(dye.g,dye.b)));
+ float steelness=smoothstep(.012,.18,dye.b);
+ diffuseColor.rgb=mix(diffuseColor.rgb*mix(vec3(1.),coat,.65*steelness),beacon*.65,led);
+ `,
+        )
+        .replace(
+          "#include <roughnessmap_fragment>",
+          `
+ #include <roughnessmap_fragment>
+ roughnessFactor=mix(.78,.345,steelness);
+ `,
+        )
+        .replace(
+          "#include <opaque_fragment>",
+          `
+ float rim=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
+ outgoingLight+=rim*(vec3(.045,.067,.111)+coat*.26)*(.37+steelness*.63);
+ outgoingLight+=led*(beacon*1.32+vec3(.062));
+ #include <opaque_fragment>
+ `,
+        );
   };
   mesh.castShadow = true;
   mesh.boundingSphere = new T.Sphere(new T.Vector3(0, 1, 0), 2);
-  const scale = infected ? 1 + (level(a) - 1) * 0.09 : a.hunter ? 1.12 : 1;
+  const scale = infected ? 1 + (level(a) - 1) * 0.065 : a.hunter ? 1.06 : 1;
+  if (infected) tint.lerp(primary, 0.4);
   body.scale.set(scale, 1, scale);
   const bones = Object.fromEntries(mesh.skeleton.bones.map((b) => [b.name, b]));
-  if (infected || a.hunter) {
-    const crest = a.elite || a.hunter || a.carrier;
-    const n = a.hunter ? 3 : ((a.strain ?? 0) % 3) + 1;
-    const plates = [];
-    for (let j = 0; j < n; j++) {
-      const shape = new T.ConeGeometry(
-        crest ? 0.079 : 0.055,
-        (crest ? 0.37 : 0.2) + j * 0.045,
-        4,
+  const strain = a.strain ?? 0;
+  for (const side of ["L", "R"]) {
+    const arm = bones[side + "Arm"];
+    if (infected) {
+      const bulk = a.boss
+        ? 1.45
+        : a.carrier
+          ? 1.28
+          : [0.88, 1, 0.92, 1.35, 0.96, 1.14][strain];
+      arm.scale.set(bulk, 1, bulk);
+      bones[side + "Leg"].scale.set(Math.sqrt(bulk), 1, Math.sqrt(bulk));
+      const horn = bones[side + "Horn"];
+      if (horn) {
+        const size = a.carrier
+          ? 1.44
+          : a.elite
+            ? 1.36
+            : a.evo
+              ? [1.25, 1.05, 0.78, 0.89, 1.22, 1.35][strain]
+              : 0.68;
+        horn.scale.set(size, size, size);
+        horn.rotation.z =
+          (side === "L" ? 1 : -1) *
+          [0.17, 0.56, -0.17, 0.74, 0.08, 0.4][strain];
+      }
+      bones[side + "Mantle"]?.scale.setScalar(
+        a.carrier || a.elite
+          ? 1.3
+          : a.boss
+            ? 1.43
+            : level(a) === 1
+              ? 0.48
+              : [0.88, 1.04, 0.7, 1.06, 0.83, 1.15][strain],
       );
-      shape.rotateZ(-0.25 * (j - (n - 1) / 2));
-      shape.rotateX(0.39 + (a.strain || 0) * 0.09);
-      shape.translate((j - (n - 1) / 2) * 0.167, 0.5, 0.235);
-      plates.push(shape);
+    } else if (!a.hunter) {
+      const strength = a.trinket === 3 ? 1.21 : 1;
+      arm.scale.set(strength, 1, strength);
+      bones[side + "Mantle"]?.scale.setScalar(strength);
     }
-    const ornament = new T.Mesh(
-      mergeGeometries(plates),
-      new T.MeshBasicMaterial({ color: a.hunter ? 0xffda78 : tint }),
-    );
-    bones.Spine.add(ornament);
   }
   group.add(body);
-  return { body, bones, mesh };
+  return { body, bones, mesh, primary };
 }
 // Analytic two-link arm, in spine coordinates. Keep the elbow outside the torso.
 const shine = new T.Color();
@@ -168,6 +225,9 @@ export function pose(group, a, t, infected, near, gait, prop) {
     }
   }
   rig.mesh.material.emissive.copy(group.children[0].material.emissive);
+  const breath =
+    Math.sin(t * (infected ? 3.6 : 2.2) + a.id * 1.3) * (1 - move) * (1 - down);
+  b.Spine.position.y = 0.13 + 0.005 * breath;
   const left = legPose(gait, -1);
   b.Pelvis.position.y = left.pelvis - 0.71 * down;
   b.Pelvis.rotation.x = down * 1.54;
@@ -203,14 +263,36 @@ export function pose(group, a, t, infected, near, gait, prop) {
     (a.pitch || 0) * 0.34;
   if (a.hunter) {
     const rank = a.elite || a.hunts >= 4 ? 2 : a.hunts >= 2 ? 1 : 0;
-    rig.mesh.material.color.set(
-      a.elite === "guard" ? 0xffcd66 : [0x8bf6ff, 0xfeda6f, 0xff866e][rank],
-    );
-    rig.body.scale.x = 1.12 + 0.08 * rank;
+    if (!a.elite) rig.primary.set([0x4dffff, 0xffc345, 0xff553e][rank]);
+    rig.body.scale.x = 1.06 + 0.055 * rank;
   }
   for (const s of [-1, 1]) {
     const key = s < 0 ? "L" : "R",
       run = s * Math.sin(phase) * move;
+    const mantle = b[key + "Mantle"];
+    if (mantle) {
+      if (a.hunter) {
+        const tier = a.elite || a.hunts >= 4 ? 2 : a.hunts >= 2 ? 1 : 0;
+        mantle.scale.setScalar(0.71 + tier * 0.155 + 0.1 * aw);
+        mantle.rotation.set(
+          0.18 + 0.07 * breath + move * 0.24,
+          -s * (0.21 + 0.36 * move),
+          s *
+            (0.16 -
+              tier * 0.115 +
+              0.043 * breath -
+              0.36 * aw -
+              0.17 * (action?.hit || 0)),
+        );
+      } else if (infected) {
+        const spread = [0.21, 0.53, 0.07, 0.68, 0.29, 0.47][a.strain ?? 0];
+        mantle.rotation.set(
+          0.12 + 0.12 * breath + 0.16 * move,
+          spread * s,
+          -s * (0.14 + 0.1 * breath + 0.48 * (action?.hit || 0)),
+        );
+      } else mantle.rotation.z = s * (0.036 * move + 0.017 * breath);
+    }
     const leg = s < 0 ? left : legPose(gait, s);
     b[key + "Leg"].rotation.set(leg.hip, 0, leg.roll, "ZXY");
     b[key + "Shin"].rotation.x = leg.knee;
@@ -221,6 +303,15 @@ export function pose(group, a, t, infected, near, gait, prop) {
       "XYZ",
     );
     const pose = s === 1 ? rightPose : leftPose;
+    b[key + "Palm"].rotation.set(
+      infected
+        ? -0.28 - 0.085 * breath + 0.38 * (pose?.hit || 0)
+        : a.hunter
+          ? 0.19
+          : 0,
+      0,
+      s * (infected ? 0.24 : a.hunter ? 0.15 : 0),
+    );
     if (melee && (s > 0 || dual)) {
       const x = s * 0.29 + (pose?.x || 0) * 0.78,
         y = 0.14 + (pose?.y || 0) * 1.38 - 0.04 * run,
@@ -259,11 +350,13 @@ export function pose(group, a, t, infected, near, gait, prop) {
         continue;
       }
       b[key + "Arm"].rotation.set(
-        (infected ? (a.carrier ? 0.88 : 0.56) : 0.44) -
+        (infected ? (a.carrier ? 0.81 : 0.48) : 0.44) +
+          0.05 * breath -
           0.55 * run * gait.forward +
           (action ? 0 : swing) * (infected || a.hunter ? 1.36 : 0.88),
         0,
-        s * (0.12 + aw * 1.18 + (gait.air ? 0.34 : 0)) - 0.27 * run * gait.side,
+        s * ((infected ? 0.34 : 0.12) + aw * 1.18 + (gait.air ? 0.34 : 0)) -
+          0.27 * run * gait.side,
       );
       b[key + "Elbow"].rotation.set(infected ? 0.35 : 0.57, 0, 0);
     }
@@ -292,7 +385,42 @@ export function gloves(shape) {
       );
       m.box(0.056 * s, 0.08, 0.23, 0.009, 0.005, 0.175, 0x56edff);
     }
-    m.tube(0, -0.01, 0.258, 0.084, 0.36, 0x182738, Math.PI / 2);
+    m.sweep(
+      [
+        [0, -0.024, 0.48, 0.118, 0.114],
+        [0, -0.013, 0.292, 0.098, 0.094],
+        [0, -0.008, 0.176, 0.092, 0.086],
+        [0, -0.003, 0.079, 0.079, 0.074],
+      ],
+      0x182738,
+    );
+    for (let j = 0; j < 3; j++) {
+      m.box(
+        side * 0.081,
+        0.027,
+        0.219 + 0.064 * j,
+        0.034,
+        0.117,
+        0.059,
+        0x415976,
+        0.12,
+        0,
+        -side * 0.37,
+        0.008,
+      );
+      m.box(
+        side * 0.083,
+        0.079,
+        0.235 + 0.064 * j,
+        0.023,
+        0.009,
+        0.026,
+        j === 0 ? 0x4efaff : 0x1a2639,
+        0.12,
+        0,
+        -side * 0.37,
+      );
+    }
     m.tube(0, -0.01, 0.198, 0.088, 0.064, 0x273e51, Math.PI / 2);
     m.tube(0, -0.01, 0.139, 0.087, 0.011, 0x93a2aa, Math.PI / 2);
     m.box(0, 0.064, 0.226, 0.107, 0.04, 0.24, 0x334957, 0, 0, 0, 0.012);
@@ -311,9 +439,56 @@ export function gloves(shape) {
     m.ball(0, 0, -0.047, 0.077, 0.072, 0.103, 0x283448);
     for (let i = 0; i < 4; i++)
       m.ball((i - 1.5) * 0.033, 0.029, -0.12, 0.021, 0.043, 0.046, 0x435167);
-    m.ball(-side * 0.057, 0.04, -0.044, 0.032, 0.035, 0.062, 0x283448);
+    m.sweep(
+      [
+        [-side * 0.042, 0.012, 0.019, 0.037, 0.042],
+        [-side * 0.068, 0.036, -0.022, 0.033, 0.042],
+        [-side * 0.064, 0.047, -0.069, 0.031, 0.032],
+        [-side * 0.023, 0.048, -0.108, 0.023, 0.023],
+      ],
+      0x223343,
+    );
+    m.box(
+      -side * 0.067,
+      0.071,
+      -0.051,
+      0.043,
+      0.022,
+      0.053,
+      0x53657a,
+      0.13,
+      side * 0.3,
+      0,
+      0.009,
+    );
     for (let n = 0; n < 4; n++) {
       const x = (n - 1.5) * 0.033;
+      m.box(
+        x,
+        -0.015,
+        -0.138,
+        0.029,
+        0.075,
+        0.039,
+        0x1c2937,
+        -0.36,
+        0,
+        0,
+        0.01,
+      );
+      m.box(
+        x,
+        -0.042,
+        -0.104,
+        0.028,
+        0.032,
+        0.065,
+        0x26384d,
+        0.24,
+        0,
+        0,
+        0.008,
+      );
       m.box(x, 0.058, -0.077, 0.027, 0.041, 0.064, 0x42566d, 0.21, 0, 0, 0.008);
       m.box(x, 0.077, -0.084, 0.021, 0.008, 0.021, 0x142532);
     }

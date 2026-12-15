@@ -44,6 +44,34 @@ function model() {
       if (!r) boxes.push([x, y, z, w, h, d, c, rx, ry, rz]);
       else part(new RoundedBoxGeometry(w, h, d, 1, r), x, y, z, c, rx, ry, rz);
     },
+    // Closed, tapered profile swept along the local depth axis.
+    sweep: (rows, color) => {
+      const points = [],
+        uv = [],
+        indices = [],
+        sides = 8;
+      rows.forEach(([x, y, z, rx, ry], i) => {
+        for (let k = 0; k < sides; k++) {
+          const angle = ((k + 0.5) * Math.PI * 2) / sides;
+          points.push(x + rx * Math.cos(angle), y + ry * Math.sin(angle), z);
+          uv.push(k / sides, i / (rows.length - 1));
+          if (i) {
+            const a = (i - 1) * sides + k,
+              b = (i - 1) * sides + ((k + 1) % sides);
+            indices.push(a, a + sides, b, b, a + sides, b + sides);
+          }
+        }
+      });
+      const last = (rows.length - 1) * sides;
+      for (let i = 1; i < sides - 1; i++)
+        indices.push(0, i, i + 1, last, last + i + 1, last + i);
+      const g = new T.BufferGeometry();
+      g.setAttribute("position", new T.Float32BufferAttribute(points, 3));
+      g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+      g.setIndex(indices);
+      g.computeVertexNormals();
+      part(g, 0, 0, 0, color);
+    },
     contour: (points, thickness, color) => {
       const outline = new T.Shape(points.map(([z, y]) => new T.Vector2(-z, y)));
       const g = new T.ExtrudeGeometry(outline, {
@@ -79,31 +107,48 @@ const dark = 0x16232e,
   light = 0x91a7b5,
   gold = 0xf7b035;
 export function weapon(w, compact = false, hand = 0) {
-  const { box: b, tube: t, build, contour } = model(),
+  const { box: b, tube: t, build, contour, sweep } = model(),
     a = w.color;
   const block = (x, y, z, width, h, d, c, rx = 0) =>
     b(x, y, z, width, h, d, c, rx, 0, 0, compact ? 0 : 0.012);
   if (w === edge) {
     for (const s of hand ? [hand] : [-1, 1]) {
       block(s * 0.31, -0.09, 0.01, 0.105, 0.12, 0.35, dark);
-      for (let i = 0; i < 15; i++) {
-        const theta = (i - 7) * 0.12;
-        const z = -0.35 - 0.42 * Math.sin(theta),
-          x = s * (0.31 - 0.23 * (1 - Math.cos(theta)));
-        b(x, 0, z, 0.056, 0.083, 0.062, 0x104a6a, 0, s * theta * 0.58, 0);
-        b(
-          x + s * 0.033,
-          0.025,
+      const arc = Array.from({ length: 17 }, (_, j) => {
+        const u = j / 16,
+          size = Math.max(0.025, 1 - Math.pow(u, 4));
+        return [
+          s * (0.31 + 0.043 * Math.sin(u * Math.PI) - 0.125 * u ** 3),
+          0.037 * Math.sin(Math.PI * u),
+          -0.057 - 0.638 * u,
+          0.051 * size,
+          0.061 * size,
+        ];
+      });
+      sweep(arc, 0x154576);
+      sweep(
+        arc.map(([x, y, z, w, h]) => [
+          x + s * w * 0.77,
+          y + h * 0.24,
           z,
-          0.019,
-          0.052,
-          0.061,
-          a,
-          0,
-          s * theta * 0.58,
-          0,
-        );
-        b(x, 0.041, z, 0.027, 0.012, 0.061, 0xe2ffff, 0, s * theta * 0.58, 0);
+          w * 0.32,
+          h * 0.62,
+        ]),
+        a,
+      );
+      sweep(
+        arc.map(([x, y, z, w, h]) => [
+          x - s * w * 0.28,
+          y + h * 0.88,
+          z,
+          w * 0.52,
+          h * 0.18,
+        ]),
+        0xd5ffff,
+      );
+      for (let i = 1; i < 6; i++) {
+        const [x, y, z] = arc[i];
+        b(x, y + 0.058, z, 0.094, 0.014, 0.019, 0xe0ba6f, 0, 0, -s * 0.13);
       }
       block(s * 0.31, 0, -0.12, 0.139, 0.12, 0.12, 0x2b8abc);
       block(s * 0.31, 0.065, -0.12, 0.085, 0.02, 0.07, a);
@@ -305,10 +350,50 @@ export function weapon(w, compact = false, hand = 0) {
       }
     }
   } else if (w === claw) {
-    block(0, 0, 0, 0.24, 0.12, 0.22, 0x213529);
+    sweep(
+      [
+        [0, 0, 0.1, 0.094, 0.05],
+        [0, 0, 0, 0.143, 0.085],
+        [0, 0.018, -0.104, 0.122, 0.054],
+      ],
+      0x382d50,
+    );
     for (let i = -1; i <= 1; i++) {
-      block(i * 0.083, 0.018, -0.18, 0.06, 0.07, 0.32, 0x40753a, 0.23);
-      block(i * 0.083, 0.03, -0.39, 0.03, 0.045, 0.19, a, -0.39);
+      const x = i * 0.078;
+      const arc = Array.from({ length: 12 }, (_, j) => {
+        const f = j / 11,
+          scale = 0.035 * (1.1 - f ** 2);
+        return [
+          x * (1 + f * 0.69),
+          0.032 + 0.074 * Math.sin(Math.PI * f) - 0.075 * f ** 3,
+          -0.053 - (0.448 - 0.054 * Math.abs(i)) * f,
+          scale,
+          scale * 1.36,
+        ];
+      });
+      sweep(arc, 0x70558f);
+      sweep(
+        arc.map(([x, y, z, w, h]) => [x, y + h * 0.77, z, w * 0.53, h * 0.37]),
+        a,
+      );
+      sweep(
+        arc.slice(6).map(([x, y, z, w, h]) => [x, y, z, w * 1.12, h * 1.12]),
+        a,
+      );
+      for (let j = 0; j < 3; j++)
+        b(
+          x,
+          0.066 - j * 0.009,
+          -0.046 + j * 0.046,
+          0.061,
+          0.018,
+          0.042,
+          0x945dae,
+          0.24,
+          0,
+          0,
+          0.007,
+        );
     }
   } else if (w.id === 10) {
     for (let j = 0; j < 24; j++) {
@@ -333,11 +418,34 @@ export function weapon(w, compact = false, hand = 0) {
     const blades = w.id === 7 && !hand ? [-1, 1] : [0];
     for (const side of blades) {
       const x = side * 0.032;
-      block(x, 0.02, -len / 2, 0.035, 0.098, len, steel);
-      block(x, -0.024, -len / 2, 0.025, 0.024, len, a);
-      block(x, 0.04, -len - 0.045, 0.032, 0.072, 0.129, light, 0.45);
-      block(x, -0.002, -len - 0.024, 0.024, 0.02, 0.123, a, 0.45);
-      block(x, 0.047, -len / 2, 0.042, 0.022, len - 0.03, dark);
+      const path = [
+        [x, 0.012, 0, 0.023, 0.053],
+        [x, 0.007, -len * 0.38, 0.025, 0.067],
+        [x, 0.012, -len * 0.81, 0.022, 0.059],
+        [x, 0.033, -len, 0.018, 0.041],
+        [x, 0.078, -len - 0.1, 0.001, 0.002],
+      ];
+      sweep(path, steel);
+      sweep(
+        path.map(([x, y, z, w, h]) => [x, y - 0.76 * h, z, w * 0.73, h * 0.29]),
+        a,
+      );
+      sweep(
+        path.map(([x, y, z, w, h]) => [x, y + 0.77 * h, z, w * 0.82, h * 0.26]),
+        0xd4e5f1,
+      );
+      for (const s of [-1, 1])
+        for (let j = 0; j < 3; j++)
+          b(
+            x + 0.024 * s,
+            0.01,
+            -0.054 - j * 0.029,
+            0.004,
+            0.046,
+            0.009,
+            j === 0 ? a : dark,
+            -0.48,
+          );
     }
     block(0, 0, 0.02, 0.11, 0.21, 0.036, a);
     block(0, 0, 0.145, 0.074, 0.072, 0.24, dark);
@@ -606,6 +714,15 @@ export function weapon(w, compact = false, hand = 0) {
     }
   }
   if (!compact && w.cap) {
+    for (const s of [-1, 1]) {
+      const c = w === barrett ? 0xff6543 : a;
+      const x = w.slot === 1 ? 0.084 : w === barrett ? 0.105 : 0.091;
+      for (let j = 0; j < 3; j++)
+        b(s * x, 0.043, -0.012 - 0.032 * j, 0.012, 0.019, 0.013, c, -0.32);
+      b(x * s, 0.016, 0.026, 0.013, 0.092, 0.064, 0x293a52, 0.13, 0, 0, 0.006);
+      b((x + 0.007) * s, 0.017, 0.025, 0.005, 0.058, 0.035, 0x08182a, 0.13);
+      t((x + 0.011) * s, 0.017, 0.025, 0.012, 0.006, c, 0, Math.PI / 2);
+    }
     if ([0, 1, 2, 8].includes(w.id)) {
       b(0, 0.078, 0.18, 0.124, 0.025, 0.156, 0x0d1823, 0, 0, 0, 0.007);
       for (const s of [-1, 1]) {
@@ -630,9 +747,9 @@ export function weapon(w, compact = false, hand = 0) {
       for (let j = 0; j < 4; j++)
         b(
           0,
-          0.089,
-          0.199 + 0.015 * j,
-          0.083 - j * 0.012,
+          0.091,
+          0.19 + 0.014 * j,
+          0.079 - j * 0.012,
           0.003,
           0.005,
           j === 0 ? a : 0x5d7485,
@@ -697,6 +814,25 @@ export function weapon(w, compact = false, hand = 0) {
     item.material.metalness = 0.31;
     item.material.roughness = 0.39;
     item.material.onBeforeCompile = (shader) => {
+      shader.vertexShader =
+        "varying vec3 chassis;\n" +
+        shader.vertexShader.replace(
+          "#include <begin_vertex>",
+          "#include <begin_vertex>\n chassis=position;",
+        );
+      shader.fragmentShader = "varying vec3 chassis;\n" + shader.fragmentShader;
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <roughnessmap_fragment>",
+        `
+ #include <roughnessmap_fragment>
+ vec2 p=vec2(chassis.x+chassis.y,chassis.z-chassis.y)*194.;
+ float fade=1.-smoothstep(.26,.9,length(fwidth(p)));
+ float weave=sin(p.x+p.y)*cos(p.y-p.x)*fade;
+ float darkCoat=1.-smoothstep(.08,.245,max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b)));
+ roughnessFactor=clamp(.35+darkCoat*(.16+weave*.085),.26,.68);
+ diffuseColor.rgb*=1.+weave*.15*darkCoat;
+ `,
+      );
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <opaque_fragment>",
         `
@@ -854,14 +990,41 @@ export function rehearsal(canvas, profile, w, skin, heavy, slow) {
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(33, 1, 0.05, 18);
   lights(scene);
-  const rim = new T.DirectionalLight(0x7fdfff, 3.6);
+  const rim = new T.DirectionalLight(0x7fdfff, 4.2);
   rim.position.set(1, 2, -3);
   scene.add(rim);
   const a = { id: 0, held: w.id, skin, x: 0, z: 0, ...profile };
+  const warm = new T.DirectionalLight(0xffc799, 1.9);
+  warm.position.set(4, 0.4, 3);
+  scene.add(warm);
+  const deck = new T.Group();
+  for (const r of [0.61, 0.65, 0.85]) {
+    const line = new T.Mesh(
+      new T.RingGeometry(r, r + (r === 0.65 ? 0.016 : 0.004), 80),
+      new T.MeshBasicMaterial({
+        color: r === 0.65 ? 0x66dcff : 0x81afca,
+        transparent: true,
+        opacity: r === 0.65 ? 0.54 : 0.36,
+      }),
+    );
+    line.rotation.x = -Math.PI / 2;
+    deck.add(line);
+  }
+  const base = new T.Mesh(
+    new T.CylinderGeometry(0.855, 0.88, 0.061, 80),
+    new T.MeshStandardMaterial({
+      color: 0x132538,
+      roughness: 0.35,
+      metalness: 0.31,
+    }),
+  );
+  base.position.y = -0.032;
+  deck.add(base);
+  scene.add(deck);
   const group = actor(!!a.team, true, a);
   group.children[3].visible = false;
   group.add(new T.Group());
-  group.rotation.y = Math.PI - 0.6;
+  group.rotation.y = Math.PI - 0.42;
   scene.add(group);
   const gait = advance({}, a, 0);
   const prop = (id, side) => {
@@ -889,10 +1052,20 @@ export function rehearsal(canvas, profile, w, skin, heavy, slow) {
   let frame,
     t = 0,
     last = performance.now(),
-    next = 0.22;
+    next = 0.48,
+    magnification = 0;
   function animate(now) {
     frame = requestAnimationFrame(animate);
-    t += Math.min(0.08, (now - last) / 1000) * (slow ? 0.5 : 1);
+    const delta = Math.min(0.08, (now - last) / 1000);
+    if (canvas.dataset.paused !== "true") t += delta * (slow ? 0.5 : 1);
+    const target = Number(canvas.dataset.closeup === "true");
+    magnification += (target - magnification) * (1 - Math.exp(-delta * 15));
+    camera.position.set(
+      0,
+      1.47 + 0.21 * magnification,
+      Math.max(4.24, 4.35 / camera.aspect) * (1 - 0.505 * magnification),
+    );
+    camera.lookAt(0, 1.045 + 0.481 * magnification, 0);
     last = now;
     if (t >= next) {
       swing(a, w, t, heavy, heavy);

@@ -276,6 +276,24 @@
   color: #9ed2df;
   font-size: 12px;
 }
+.studyTools {
+  position: absolute;
+  bottom: 3%;
+  right: 4%;
+  display: flex;
+  gap: 6px;
+}
+.studyTools button {
+  padding: 6px 12px;
+  color: #c6e9ff;
+  background: #071625c9;
+  border: 1px solid #8fdcff44;
+  font-size: 13px;
+}
+.studyTools button[aria-pressed="true"] {
+  color: #ffce65;
+  border-color: #ffc65399;
+}
 .studioStage b {
   color: #ffce65;
   font-size: clamp(14px, 2.6vh, 22px);

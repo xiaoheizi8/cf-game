@@ -34,7 +34,9 @@ export default function Rehearsal({ id, skin, close }) {
   const canvas = useRef(),
     [role, pick] = useState(0),
     [heavy, strike] = useState(true),
-    [slow, speed] = useState(false);
+    [slow, speed] = useState(false),
+    [paused, freeze] = useState(false),
+    [closeup, zoom] = useState(false);
   const [name, actor] = roles[role];
   const w = actor.team ? claw : actor.hunter ? edge : gear[id];
   const { windup, recovery } = motionStats(w, actor);
@@ -58,7 +60,7 @@ export default function Rehearsal({ id, skin, close }) {
     >
       <section className="studio">
         <div className="studioStage">
-          <canvas ref={canvas} />
+          <canvas ref={canvas} data-paused={paused} data-closeup={closeup} />
           <div>
             <b>
               {name} · {styleFor(w.id, actor)[0]}
@@ -74,7 +76,19 @@ export default function Rehearsal({ id, skin, close }) {
                 : "间隔 " + w.delay + "s"}
             </small>
           </div>
-          <span>拖动旋转　·　循环预览</span>
+          <span>拖动旋转</span>
+          <section className="studyTools">
+            <button
+              className="studyPause"
+              aria-pressed={paused}
+              onClick={() => freeze(!paused)}
+            >
+              {paused ? "继续" : "定格"}
+            </button>
+            <button aria-pressed={closeup} onClick={() => zoom(!closeup)}>
+              {closeup ? "全身" : "近看"}
+            </button>
+          </section>
         </div>
         <div className="studioTools">
           <div>
