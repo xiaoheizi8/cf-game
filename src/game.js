@@ -79,22 +79,22 @@ export const supplies = [
     effect: "弹药补满且不消耗 · 12 秒",
   },
 ];
-const optics = { 1: [3], 11: [2, 4] };
+const optics = { 1: [3, 5], 11: [2, 4] };
 export const gear = [
-  ["疾风", "VX-7", "突击步枪", 0, 34, 0.11, 30, 1.6, 0xffae2b],
-  ["极光", "AR-09", "脉冲狙击枪", 0, 115, 1.05, 6, 2.1, 0x48d4ff],
-  ["蜂鸟", "P-36", "冲锋枪", 0, 23, 0.065, 42, 1.4, 0xf5614a],
-  ["夜枭", "K-12", "能量手枪", 1, 38, 0.2, 15, 1, 0x5ec1f5],
-  ["黑曜", "H-6", "重型手枪", 1, 68, 0.42, 7, 1.3, 0xb294ff],
+  ["疾风", "VX-7", "突击步枪", 0, 34, 0.11, 40, 1.6, 0xffae2b],
+  ["极光", "AR-09", "脉冲狙击枪", 0, 115, 1.05, 8, 2.1, 0x48d4ff],
+  ["蜂鸟", "P-36", "冲锋枪", 0, 23, 0.065, 54, 1.4, 0xf5614a],
+  ["夜枭", "K-12", "能量手枪", 1, 38, 0.2, 20, 1, 0x5ec1f5],
+  ["黑曜", "H-6", "重型手枪", 1, 68, 0.42, 10, 1.3, 0xb294ff],
   ["流影", "E-1", "战术匕首", 2, 60, 0.31, 0, 0, 0x54f8cf, 2.6],
   ["断界", "T-9", "光刃长刀", 2, 125, 0.77, 0, 0, 0xff9c39, 3.4],
   ["霜牙", "F-2", "双刃短刀", 2, 48, 0.22, 0, 0, 0x97bfff, 2.3],
-  ["雷涌", "L-88", "电弧发射器", 0, 39, 0.21, 22, 1.75, 0xb999ff],
-  ["凝霜", "S-04", "冰晶手炮", 1, 30, 0.24, 16, 1.2, 0x52fafa],
+  ["雷涌", "L-88", "电弧发射器", 0, 39, 0.21, 28, 1.75, 0xb999ff],
+  ["凝霜", "S-04", "冰晶手炮", 1, 30, 0.24, 22, 1.2, 0x52fafa],
   ["星环", "R-5", "回旋刃", 2, 76, 0.53, 0, 0, 0xfa5c9a, 3],
-  ["巴雷特", "B-90", "赤曜重狙", 0, 185, 1.48, 5, 2.65, 0xff4d35],
-  ["星旋", "VX-90", "聚束阵列", 0, 25, 0.062, 88, 2.9, 0xffa433],
-  ["引潮", "T-03", "重力脉冲", 0, 86, 0.88, 7, 2.3, 0x50cfff],
+  ["巴雷特", "B-90", "赤曜重狙", 0, 185, 1.48, 7, 2.65, 0xff4d35],
+  ["星旋", "VX-90", "聚束阵列", 0, 25, 0.062, 110, 2.9, 0xffa433],
+  ["引潮", "T-03", "重力脉冲", 0, 86, 0.88, 9, 2.3, 0x50cfff],
   ["双月", "D-3", "镜像双刃", 2, 63, 0.38, 0, 0, 0x69ffda, 2.7],
   ["永冻", "Z-8", "晶体巨剑", 2, 144, 0.91, 0, 0, 0x87cdff, 3.6],
   ["熔心", "R-7", "赤焰战斧", 2, 109, 0.73, 0, 0, 0xff623d, 3.15],
@@ -369,7 +369,10 @@ export class Match {
     if (!a.id) {
       cancelMelee(this);
       this.packUntil = this.opts.online ? PREP : this.clock + (first ? 8 : 5);
-      this.ammo = this.kit.map((w) => w.cap);
+      this.stock = new Map();
+      this.ammo = [0, 0, 0];
+      this.reserve = [0, 0, 0];
+      this.refill();
       this.reload = this.pitch = this.jump = this.vy = 0;
       this.aim = false;
     }
@@ -406,9 +409,17 @@ export class Match {
       index === this.pack
     )
       return false;
+    this.kit.forEach((w, i) =>
+      this.stock.set(w.id, [this.ammo[i], this.reserve[i]]),
+    );
     this.pack = index;
     this.kit = this.packs[index].map((id) => gear[id]);
-    this.ammo = this.kit.map((w) => w.cap);
+    this.kit.forEach((w, i) => {
+      [this.ammo[i], this.reserve[i]] = this.stock.get(w.id) ?? [
+        w.cap,
+        this.capacity(w),
+      ];
+    });
     this.slot = 0;
     this.aim = false;
     this.reload = 0;
@@ -443,7 +454,12 @@ export class Match {
       : 1;
   }
   toggleZoom() {
-    if (this.canZoom) this.deepZoom = !this.deepZoom;
+    if (!this.canScope) return;
+    if (!this.aim) {
+      this.deepZoom = false;
+      this.aim = true;
+    } else if (this.canZoom && !this.deepZoom) this.deepZoom = true;
+    else this.aim = false;
   }
   get gun() {
     if (this.me.hunter) return edge;
@@ -466,8 +482,42 @@ export class Match {
       this.emit("switch");
     }
   }
+  capacity(w) {
+    if (w.id < 0) return w.cap * 2;
+    return w.cap * (w.slot === 1 ? 3 : this.bio ? 6 : 4);
+  }
+  refill() {
+    this.kit.forEach((w, i) => {
+      const item =
+        i === 0 && this.me && this.opts.online
+          ? special(this.me, this.clock) || w
+          : w;
+      this.ammo[i] = item.cap;
+      this.reserve[i] = this.capacity(item);
+    });
+  }
+  // Temporary equipment has its own pool. Keep the previous primary intact.
+  equipPrimary(w) {
+    if (w !== this.kit[0] && !this.stowed)
+      this.stowed = [this.ammo[0], this.reserve[0]];
+    this.ammo[0] = w.cap;
+    this.reserve[0] = this.capacity(w);
+  }
+  restorePrimary() {
+    const w = special(this.me, this.clock);
+    if (w) this.equipPrimary(w);
+    else if (this.stowed) {
+      [this.ammo[0], this.reserve[0]] = this.stowed;
+      this.stowed = null;
+    }
+  }
   load() {
-    if (!this.reload && this.ammo[this.slot] < this.gun.cap && !this.me.dead) {
+    if (
+      !this.reload &&
+      this.reserve[this.slot] > 0 &&
+      this.ammo[this.slot] < this.gun.cap &&
+      !this.me.dead
+    ) {
       this.reload = this.gun.load;
       this.emit("load");
     }
@@ -493,9 +543,9 @@ export class Match {
       } else {
         p.energy = this.clock + 12;
         this.reload = 0;
-        this.ammo = this.kit.map((w, i) =>
-          i ? w.cap : (special(p, this.clock) || w).cap,
-        );
+        this.refill();
+        if (this.stowed)
+          this.stowed = [this.kit[0].cap, this.capacity(this.kit[0])];
       }
       drop.ready = this.clock + 22;
       p.pickup = drop.type;
@@ -565,7 +615,6 @@ export class Match {
     if (!this.gun.cap) return beginSlash(this, false);
     if (
       this.charge ||
-      (this.opts.online && this.clock < PREP) ||
       this.cool > 0 ||
       this.reload ||
       this.me.dead ||
@@ -574,8 +623,10 @@ export class Match {
       return;
     const w = this.gun,
       p = this.me;
-    if (!this.ammo[this.slot]) return this.load();
-    if (!(p.energy > this.clock) && !has(p, "flux")) this.ammo[this.slot]--;
+    if (!(p.energy > this.clock) && !has(p, "flux")) {
+      if (!this.ammo[this.slot]) return this.load();
+      this.ammo[this.slot]--;
+    }
     const hit = w.damage;
     const boost = !this.opts.online && p.power > this.clock ? 1.5 : 1;
     p.veil = 0;
@@ -871,8 +922,17 @@ export class Match {
     const a = this.me;
     if (a.dead) return;
     this.cool = Math.max(0, this.cool - dt);
-    if (this.reload > 0 && (this.reload = Math.max(0, this.reload - dt)) === 0)
-      this.ammo[this.slot] = this.gun.cap;
+    if (
+      this.reload > 0 &&
+      (this.reload = Math.max(0, this.reload - dt)) === 0
+    ) {
+      const n = Math.min(
+        this.reserve[this.slot],
+        this.gun.cap - this.ammo[this.slot],
+      );
+      this.ammo[this.slot] += n;
+      this.reserve[this.slot] -= n;
+    }
     a.crouch = !!input.crouch && !a.air && !this.jump;
     const x = input.x || 0,
       z = input.z || 0,

@@ -20,7 +20,7 @@ test("equipped gear, reload, switch and melee range", () => {
   const m = new Match({ ...initial, loadout: [2, 4, 6] });
   assert.equal(m.gun, gear[2]);
   m.fire();
-  assert.equal(m.ammo[0], 41);
+  assert.equal(m.ammo[0], 53);
   m.load();
   m.step(0.02);
   assert.ok(m.reload > 0);

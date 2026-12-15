@@ -1,4 +1,11 @@
-import { transition, covered, opaqueWalls, delivery } from "./stage.js";
+import { swingTrail } from "./swingTrail.js";
+import {
+  detailRank,
+  transition,
+  covered,
+  opaqueWalls,
+  delivery,
+} from "./stage.js";
 import { PREP } from "./rules.js";
 import { observe } from "./echo";
 import { orbital } from "./orbital";
@@ -1029,6 +1036,10 @@ export function rehearsal(canvas, profile, w, skin, heavy, slow) {
   group.rotation.y = Math.PI - 0.42;
   scene.add(group);
   const gait = advance({}, a, 0);
+  const arcs = swingTrail(
+    scene,
+    matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 2,
+  );
   const prop = (id, side) => {
     const item = weapon(gear[id], false, side);
     finish(item, skin);
@@ -1075,6 +1086,9 @@ export function rehearsal(canvas, profile, w, skin, heavy, slow) {
     }
     if (a.motion?.wind && t >= a.motion.start + windup) swing(a, w, t, true);
     pose(group, a, t, !!a.team, true, gait, prop);
+    arcs?.begin();
+    arcs?.add(group.userData.rig, gait, a, t);
+    arcs?.finish();
     renderer.render(scene, camera);
   }
   frame = requestAnimationFrame(animate);
@@ -1834,6 +1848,8 @@ export async function arena(canvas, game, phase) {
     viewProjection = new T.Matrix4(),
     bounds = new T.Sphere(new T.Vector3(), 2.25);
   const gentle = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const arcs = swingTrail(scene, gentle ? 0 : (game.opts.bladeFx ?? 1));
+  let detailFrame = 0;
   let lastClip;
   let visualFov = 72,
     lean = 0;
@@ -2011,6 +2027,8 @@ export async function arena(canvas, game, phase) {
     district(t, gaits);
     effectsList.length = 0;
     visible.length = 0;
+    detailFrame++;
+    arcs?.begin();
     for (const a of actors) {
       if (hidden(p, a, t)) continue;
       const gait = gaits.get(a.id);
@@ -2023,9 +2041,12 @@ export async function arena(canvas, game, phase) {
       effectsList.push(a);
       if (a === watch || (!clip && a === p) || !inView) continue;
       gait.distance = distance;
+      gait.rank = crowd ? detailRank(gait, a, t, detailFrame) : distance;
       visible.push(a);
     }
-    visible.sort((a, b) => gaits.get(a.id).distance - gaits.get(b.id).distance);
+    visible.sort(
+      (a, b) => gaits.get(a.id).rank - gaits.get(b.id).rank || a.id - b.id,
+    );
     fx(effectsList, t);
     trails(t);
     crates.forEach((mesh, i) => {
@@ -2170,11 +2191,17 @@ export async function arena(canvas, game, phase) {
         if (!articulated && body.parent) body.removeFromParent();
       }
       pose(bot, a, t, infected, !!articulated, gait, prop);
+      if (articulated && bot.userData.rig) {
+        gait.detailFrame = detailFrame;
+        if (distance < (game.opts.quality ? 16 : 10))
+          arcs?.add(bot.userData.rig, gait, a, t, resolution < 0.8 ? 6 : 16);
+      }
       if (bot.userData.rig)
         bot.userData.rig.mesh.castShadow =
           distance < (crowd ? 11 : 18) && resolution > 0.7;
       if (a.dead && (!near || !bot.userData.rig)) bot.visible = false;
     }
+    arcs?.finish();
     // Invisible Object3Ds still traverse their entire skeleton during updateMatrixWorld.
     for (const b of bots.values())
       if (b.parent && !b.visible) b.removeFromParent();

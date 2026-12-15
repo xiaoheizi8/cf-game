@@ -39,6 +39,7 @@ import { gear, slots, maps, modes, levels, initial, effects } from "./game";
 import { fields, layout, newDrops } from "./maps";
 import Battle, { tone, Radar } from "./Battle";
 import { showcase } from "./view";
+import { enterBattle, isFull, onFullChange, setFull } from "./fullscreen.js";
 import Rehearsal from "./Rehearsal";
 import "./style.css";
 import "./game.css";
@@ -398,22 +399,25 @@ function Popup({ type, close, data, set }) {
         ) : type === "操作指南" ? (
           <>
             <p>
-              电脑使用鼠标转向，按住左键连续攻击，极光右键固定 3×，赤曜可切换 2×
-              / 4×，其余远程装备无倍率。若浏览器未锁定指针，按住鼠标拖动转向。
+              电脑使用鼠标转向，按住左键连续攻击，狙击装备点按右键依次开镜、放大、退镜。极光
+              3× / 5×，赤曜 2× /
+              4×，其余远程装备无倍率。若浏览器未锁定指针，按住鼠标拖动转向。
             </p>
             <p>
               生化模式按 E 释放技能，按 F 变身，手机点击对应按钮。单人击杀 6
               个感染者后可变身。猎手双弧能同时击中多个目标，星潮可震退周围的感染者。
               <br />
-              B 打开背包，按 1–6 选择，近战时右键或 V 使用重刀。巴雷特开镜时按 Z
-              或滚轮切换 2× / 4×，手机点倍率键。
+              B 打开背包，按 1–6 选择，近战时右键或 V 使用重刀。按 Z
+              或点按手机瞄准键也能循环开镜。右下角显示当前弹量和备弹，耗尽时切换装备或找蓝箱。
               <br />
               WASD 移动　Shift 冲刺　空格 跳跃　R 换弹
               <br />1 / 2 / 3 切换武器　Tab 查看战绩　Esc 或 P 暂停
             </p>
             <p>
-              手机推荐横屏。左侧滑动移动，右侧滑动转向，长按准星攻击。小地图上黄色箭头代表自己，蓝点是人类，红点或绿点是敌人。菱形代表补给箱，人类靠近后自动领取，22
-              秒后刷新。绿色恢复生命，金色提升伤害，蓝色提供无限弹药。
+              手机推荐横屏。左侧滑动移动，按住攻击键滑动转向，点按补给指引或按 T
+              切换目标。小地图上黄色箭头代表自己，蓝点是人类，红点或绿点是敌人。菱形代表补给箱，人类靠近后自动领取，22
+              秒后刷新。绿色恢复生命，金色提升伤害，蓝色补满弹药，12
+              秒内不消耗。
             </p>
           </>
         ) : (
@@ -474,6 +478,16 @@ function Popup({ type, close, data, set }) {
                 {data.volume ? "开启" : "关闭"}
               </button>
             </div>
+            <div className="option">
+              <b>开局自动全屏</b>
+              <button
+                aria-label="开局自动全屏"
+                aria-pressed={data.autoFull !== false}
+                onClick={() => set({ autoFull: data.autoFull === false })}
+              >
+                {data.autoFull !== false ? "开启" : "关闭"}
+              </button>
+            </div>
             <ControlEditor data={data} set={set} />
           </>
         )}
@@ -500,7 +514,7 @@ function App() {
     [popup, open] = useState(""),
     [match, start] = useState(0),
     [online, network] = useState(false),
-    [full, toggle] = useState(false),
+    [full, toggle] = useState(isFull),
     [message, notify] = useState("");
   const set = (v) => change((prev) => ({ ...prev, ...v })),
     m = modes[data.mode];
@@ -515,12 +529,11 @@ function App() {
     const key = (e) => {
       if (e.key === "Escape") open("");
     };
-    const fs = () => toggle(!!document.fullscreenElement);
+    const off = onFullChange(() => toggle(isFull()));
     document.addEventListener("keydown", key);
-    document.addEventListener("fullscreenchange", fs);
     return () => {
       document.removeEventListener("keydown", key);
-      document.removeEventListener("fullscreenchange", fs);
+      off();
     };
   }, []);
   useEffect(() => {
@@ -535,12 +548,12 @@ function App() {
       xp: data.xp + 10 * r.k + (r.win ? 100 : 30),
     });
   async function fullscreen() {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await document.documentElement.requestFullscreen();
-    } catch {
-      notify("此浏览器暂不支持全屏");
-    }
+    if (!(await setFull(!isFull()))) notify("此浏览器暂不支持全屏");
+  }
+  function launch(quick) {
+    enterBattle(data);
+    if (quick) network("quick");
+    else start(1);
   }
   if (online)
     return (
@@ -672,7 +685,7 @@ function App() {
                     {n} 人
                   </button>
                 ))}
-                <button onClick={() => start(1)}>三波生存</button>
+                <button onClick={() => launch(false)}>三波生存</button>
                 <button className="guideBtn" onClick={() => open("生化手册")}>
                   <Biohazard size={17} />
                   生化手册
@@ -719,7 +732,7 @@ function App() {
               </button>
               <button
                 className="gold play"
-                onClick={() => (data.mode === 2 ? network("quick") : start(1))}
+                onClick={() => launch(data.mode === 2)}
               >
                 {data.mode === 2 ? "快速开局" : "开始游戏"}
                 <ChevronsRight size={36} strokeWidth={3} />

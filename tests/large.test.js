@@ -31,12 +31,15 @@ for (const size of [16, 32])
     assert.ok(m.units.slice(1).some((p) => p.z !== m.spawns[p.id].z));
     assert.equal(m.snapshot(0).time, 100.02);
     m.step(0.02);
-    assert.equal(m.units.filter((p) => p.carrier).length, size / 16);
+    assert.equal(m.units.filter((p) => p.carrier).length, size === 32 ? 6 : 1);
     assert.equal(m.snapshot(0).time, 100);
     assert.ok(
       m.units
         .filter((a) => a.team)
-        .every((p) => p.hp === 5000 + (p.trinket === 1 ? 1000 : 0)),
+        .every(
+          (p) =>
+            p.hp === (size === 32 ? 4200 : 5000) + (p.trinket === 1 ? 1000 : 0),
+        ),
     );
     m.input(0, { pack: 1 });
     assert.equal(m.snapshot(0).pack, 2);
@@ -69,7 +72,7 @@ test("backpacks and charged strike with delayed impact, cancellation and recover
   assert.equal(m.heavy(), false);
   assert.equal(m.changePack(0), false);
 });
-test("room server applies heavy only for melee, after windup, outside preparation", () => {
+test("room allows prep melee, resolves later hits after windup", () => {
   const m = new Infection(
     [
       [0, {}],
@@ -80,7 +83,12 @@ test("room server applies heavy only for melee, after windup, outside preparatio
   );
   m.input(1, { slot: 2, heavy: true });
   m.step(0.02);
-  assert.equal(m.snapshot(1).charge, 0);
+  assert.equal(m.snapshot(1).charge, 0); // switching still has recovery
+  for (let i = 0; i < 10; i++) m.step(0.02);
+  m.input(1, { heavy: true });
+  m.step(0.02);
+  assert.ok(m.snapshot(1).charge > 0);
+  assert.ok(m.units.every((p) => p.hp === 100));
   for (let j = 0; j < 1100; j++) m.step(0.02);
   Object.assign(m.units[0], { x: 0, z: 12 });
   Object.assign(m.units[1], { x: 0, z: 14 });

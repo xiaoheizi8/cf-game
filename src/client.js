@@ -45,6 +45,7 @@ export function bindRoom(link, game) {
       clock: s.clock,
       drops: s.drops,
       ammo: s.ammo,
+      reserve: s.reserve ?? game.reserve,
       slot: s.slot,
       cool: s.cool,
       reload: s.reload,

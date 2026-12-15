@@ -96,7 +96,7 @@ export class Progression {
     sim.slot = 0;
     sim.emit("primary");
     sim.aim = false;
-    sim.ammo[0] = (special(p, this.room.clock) || sim.kit[0]).cap;
+    sim.equipPrimary(special(p, this.room.clock) || sim.kit[0]);
   }
   choose(sim, key) {
     const p = sim.me,
@@ -154,10 +154,7 @@ export class Progression {
       }
       if (key === "might" && p.team) p.inherited += 25;
       if (key === "meteor") this.equip(sim);
-      if (key === "flux")
-        sim.ammo = sim.kit.map((w, i) =>
-          i ? w.cap : (special(p, t) || w).cap,
-        );
+      if (key === "flux") sim.refill();
       if (key === "vitality") {
         p.hp += 80;
         p.max += 80;
@@ -261,7 +258,7 @@ export class Progression {
     if (!this.room.started || p.dead) return;
     if (p.arsenalUntil && t >= p.arsenalUntil) {
       p.arsenalUntil = 0;
-      sim.ammo[0] = sim.kit[0].cap;
+      sim.restorePrimary();
       if (!sim.slot) {
         sim.reload = 0;
         sim.aim = false;

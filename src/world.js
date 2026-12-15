@@ -256,6 +256,21 @@ export function canStand(p, w, y = p.y || 0, nav = false) {
       return false;
   return true;
 }
+// Horizontal motion can carry a jumping player over a low wall. The same
+// footprint used by canStand must support the descent, including trench lips.
+function support(w, p, top, base) {
+  for (const o of w.walls) {
+    const roof = o.y + o.h;
+    if (
+      roof > base &&
+      roof <= top + 0.01 &&
+      inside(p, o, 0.39) &&
+      !disabled(w, o)
+    )
+      base = roof;
+  }
+  return base;
+}
 function surface(w, p, top, t) {
   let best = -100;
   for (const o of w.floors)
@@ -285,7 +300,7 @@ export function walk(w, p, dx, dz, t, r) {
     if (Math.max(Math.abs(x), Math.abs(z)) >= r - 0.45) return;
     const dest = { x, z },
       y = p.y || 0,
-      h = surface(w, dest, y + 0.36, t);
+      h = support(w, dest, y, surface(w, dest, y + 0.36, t));
     if (h < -5 || !canStand(dest, w, Math.max(y, h))) return;
     for (const o of w.floors)
       if (inside(dest, o)) {
@@ -303,7 +318,7 @@ export function fall(w, p, t, dt, jump, scale = 1) {
   let y = p.y || 0;
   const lift = w.lifts.find((o) => inside(p, o));
   if (lift && !p.air && Math.abs(y - liftAt(t - dt)) < 0.15) y = liftAt(t);
-  const base = surface(w, p, y + 0.18, t);
+  const base = support(w, p, y, surface(w, p, y + 0.18, t));
   if (!p.air && y - base < 0.22) {
     const pad =
       w.pads.some((o) => Math.hypot(p.x - o.x, p.z - o.z) < 1.36) &&
@@ -316,6 +331,19 @@ export function fall(w, p, t, dt, jump, scale = 1) {
   }
   p.dy = (p.dy || 0) - 16 * dt;
   let next = y + p.dy * dt;
+  if (p.dy > 0)
+    for (const o of w.walls) {
+      const ceiling = o.y - 1.92;
+      if (
+        y <= ceiling &&
+        next > ceiling &&
+        inside(p, o, 0.39) &&
+        !disabled(w, o)
+      ) {
+        next = ceiling;
+        p.dy = 0;
+      }
+    }
   if (p.dy > 0)
     for (const o of w.floors)
       if (inside(p, o)) {

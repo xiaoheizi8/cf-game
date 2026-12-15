@@ -1,6 +1,6 @@
 import { bladeTime } from "./stage.js";
 import * as T from "three";
-import { meleePose, paired } from "./melee.js";
+import { meleePose, paired, bladeLengths } from "./melee.js";
 
 function place(obj, id, side, pose, offset, bob, sway) {
   const twin = paired(id);
@@ -99,18 +99,7 @@ export function bladeView(scene, side, fx) {
     ribbon.visible = true;
     material.color.set(pose.tint);
     material.opacity = pose.trail * (fx === 2 ? 1 : 0.65);
-    const length = {
-      5: 0.46,
-      6: 0.81,
-      7: 0.4,
-      10: 0.44,
-      14: 0.57,
-      15: 0.94,
-      16: 0.75,
-      17: 0.18,
-      "-1": 0.47,
-      "-2": 0.69,
-    }[w.id];
+    const length = bladeLengths[w.id];
     // Sample through the wind-up boundary so the first frame of a heavy
     // impact already has a continuous arc.
     const m = p.motion;

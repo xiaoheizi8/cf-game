@@ -49,10 +49,10 @@ test("B-90 resolves nearest two only, correct cost, zoom, cooldown and reload", 
   g.fire();
   assert.deepEqual([near.hp, mid.hp, far.hp, other.hp], [315, 389, 500, 100]);
   assert.deepEqual(events, ["nova", "pierce", "hit", "hit"]);
-  assert.equal(g.ammo[0], 4);
+  assert.equal(g.ammo[0], 6);
   g.load();
   g.control(barrett.load + 0.01, {});
-  assert.equal(g.ammo[0], 5);
+  assert.equal(g.ammo[0], 7);
   g.switch(1);
   assert.equal(g.zoom, 1);
   assert.ok(!g.scoped);
@@ -69,28 +69,34 @@ test("B-90 cannot pierce covered targets", () => {
 test("authoritative 32-player snow match enforces preparation, pierce and conversion", () => {
   const roster = Array.from({ length: 32 }, (_, i) => [
     i,
-    i === 2 ? { loadout } : {},
+    i === 6 ? { loadout } : {},
   ]);
   const room = new Infection(roster, 3, () => 0);
-  const g = room.players.get(2).sim;
-  room.input(2, { tap: true });
+  const g = room.players.get(6).sim;
+  room.input(6, { tap: true });
   room.step(0.02);
-  assert.equal(g.ammo[0], 5);
+  assert.equal(g.ammo[0], 6);
+  assert.ok(room.units.every((a) => a.hp === 100));
+  assert.deepEqual(
+    room.snapshot(6).events.map((e) => e[0]),
+    ["nova"],
+  );
   for (let i = 1; i < 1100; i++) room.step(0.02);
-  const [far, near, p] = room.units;
+  const [far, near] = room.units,
+    p = room.units[6];
   Object.assign(p, { x: 0, z: 20 });
   Object.assign(far, { x: 0, z: -14 });
   Object.assign(near, { x: 0, z: 14 });
-  room.input(2, { tap: true, aim: true, yaw: 0 });
+  room.input(6, { tap: true, aim: true, yaw: 0 });
   room.step(0.02);
-  const state = room.snapshot(2);
-  assert.equal(state.ammo[0], 4);
+  const state = room.snapshot(6);
+  assert.equal(state.ammo[0], 5);
   assert.deepEqual(state.drops, newDrops(3));
   assert.deepEqual(
     state.events.map(([type]) => type),
     ["nova", "pierce", "hit", "hit"],
   );
-  assert.deepEqual([near.hp, far.hp], [5000 - 185 * 4, 5000 - 111 * 4]);
+  assert.deepEqual([near.hp, far.hp], [4200 - 185 * 4, 4200 - 111 * 4]);
   room.convert(p);
   assert.equal(g.gun, claw);
   assert.equal(g.zoom, 1);

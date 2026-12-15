@@ -61,7 +61,11 @@ export function title(p) {
   );
 }
 export const carrierHP = (n) =>
-  n >= 16 ? profiles.mother[0] : Math.min(600, 240 + 60 * (n - 2));
+  n >= 32
+    ? 4200
+    : n >= 16
+      ? profiles.mother[0]
+      : Math.min(600, 240 + 60 * (n - 2));
 export const powerBonus = (p, t) =>
   (p.power > t ? 50 : 0) +
   (p.stacks || 0) +

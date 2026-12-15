@@ -3,17 +3,20 @@ import assert from "node:assert/strict";
 import { Match, initial, gear } from "../src/game.js";
 import { Infection } from "../server/infection.js";
 import { advance, legPose } from "../src/stride.js";
-test("only the two scoped items can magnify and only the variable optic responds to zoom", () => {
+test("only the two scoped items cycle between normal, first and second zoom", () => {
   for (const w of gear) {
     const loadout = [0, 3, 5];
     loadout[w.slot] = w.id;
     const g = new Match({ ...initial, loadout });
     g.switch(w.slot);
-    g.aim = true;
+    g.toggleZoom();
     assert.equal(g.aim, [1, 11].includes(w.id), w.name);
     assert.equal(g.zoom, w.id === 11 ? 2 : w.id === 1 ? 3 : 1);
     g.toggleZoom();
-    assert.equal(g.zoom, w.id === 11 ? 4 : w.id === 1 ? 3 : 1);
+    assert.equal(g.zoom, w.id === 11 ? 4 : w.id === 1 ? 5 : 1);
+    g.toggleZoom();
+    assert.equal(g.zoom, 1);
+    g.toggleZoom();
     g.switch((w.slot + 1) % 3);
     assert.equal(g.zoom, 1);
     assert.equal(g.aim, false);

@@ -37,6 +37,20 @@ export function transition(g, a, t, infected) {
   else g.down = null;
 }
 
+// Retain a detailed rig across small depth changes at the crowd cutoff.
+// Actors inside the guaranteed radius stay ahead of the optional slots.
+export function detailRank(gait, a, t, frame) {
+  const d = gait.distance;
+  if (d < 8) return d;
+  const retained = gait.detailFrame === frame - 1;
+  const m = a.motion;
+  const active = m && t >= m.start && t < m.start + m.duration;
+  return Math.max(
+    8,
+    d - (retained ? 1.35 : 0) - (active ? 1.8 : 0) - (gait.morph > 0 ? 1 : 0),
+  );
+}
+
 export function delivery(drop, t, online, ceiling = 10) {
   const eta = (drop.ready || (online ? PREP : 0)) - t;
   if (eta > 2.4) return null;

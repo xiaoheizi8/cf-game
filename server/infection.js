@@ -94,9 +94,9 @@ export class Infection {
       run: !!m.run,
       jump: !!m.jump,
     };
-    if (m.tap && this.started) c.tap = true;
+    if (m.tap) c.tap = true;
     c.input.crouch = !!m.crouch;
-    if (m.heavy && this.started) c.heavy = true;
+    if (m.heavy) c.heavy = true;
     if (Number.isInteger(m.pack)) sim.changePack(m.pack);
     if (m.transform) c.transform = true;
     if (m.skill) c.skill = true;
@@ -244,7 +244,7 @@ export class Infection {
       }
       a.stacks = Math.min(30, a.stacks + 5);
       b.out = kind !== "pulse" && !ap.sim.gun.cap;
-      b.dead = b.out ? 9999 : 3;
+      b.dead = b.out ? 9999 : this.units.length >= 32 ? 4 : 3;
       cancelMelee(bp.sim);
       b.veil = b.rush = b.frenzy = 0;
       this.progress.remains.push({
@@ -330,13 +330,13 @@ export class Infection {
         else if (c.skill) sim.ability();
       }
       c.pick = null;
-      const armed = active && this.started;
+      // Preparation permits weapon use. Damage is gated in damage(), skills above.
       sim.control(dt, {
         ...(active ? input : {}),
-        fire: armed && (input.fire || c.tap),
-        alt: armed && input.alt,
-        tap: armed && c.tap,
-        pressHeavy: armed && c.heavy,
+        fire: active && (input.fire || c.tap),
+        alt: active && input.alt,
+        tap: active && c.tap,
+        pressHeavy: active && c.heavy,
       });
       c.tap = c.heavy = c.skill = c.transform = c.advanced = false;
       p.jump = sim.jump;
@@ -449,6 +449,7 @@ export class Infection {
       cool: sim.cool,
       reload: sim.reload,
       ammo: sim.ammo,
+      reserve: sim.reserve,
       events: events.splice(0),
       winner: this.winner,
       personal:

@@ -47,11 +47,11 @@ test("healing, timed power and energy, and shared cooldown", () => {
   a.ammo[0] = 1;
   m.step(0.02);
   a.fire();
-  assert.equal(a.ammo[0], 30);
+  assert.equal(a.ammo[0], 40);
   a.clock = 34;
   a.cool = 0;
   a.fire();
-  assert.equal(a.ammo[0], 29);
+  assert.equal(a.ammo[0], 39);
   b.clock = 43;
   b.collect();
   assert.equal(b.me.power, 53);

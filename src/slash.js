@@ -6,7 +6,7 @@ import {
   sweeps,
   swing,
 } from "./melee.js";
-import { PREP, heavyStats } from "./rules.js";
+import { heavyStats } from "./rules.js";
 import { height, breakPane, trace } from "./world.js";
 
 export function cancelMelee(g) {
@@ -23,15 +23,7 @@ export function cancelMelee(g) {
 export function beginSlash(g, heavy, press = true) {
   const w = g.gun,
     p = g.me;
-  if (
-    w.cap ||
-    g.done ||
-    p.dead ||
-    g.reload ||
-    g.charge ||
-    (g.opts.online && g.clock < PREP)
-  )
-    return false;
+  if (w.cap || g.done || p.dead || g.reload || g.charge) return false;
   if (g.cool > 0) {
     if (press && g.cool <= queueWindow && (!g.buffer || heavy))
       g.buffer = { id: w.id, heavy };

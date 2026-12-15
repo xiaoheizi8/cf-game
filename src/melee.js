@@ -1,6 +1,18 @@
 import { heavyStats } from "./rules.js";
 
 // Travel across the body, vertical drop, extension, wrist roll, tint.
+export const bladeLengths = {
+  5: 0.46,
+  6: 0.81,
+  7: 0.4,
+  10: 0.44,
+  14: 0.57,
+  15: 0.94,
+  16: 0.75,
+  17: 0.18,
+  "-1": 0.47,
+  "-2": 0.69,
+};
 const styles = {
   5: ["闪刺", 0.35, 0.18, 1, 0.34, 0x54f8cf],
   6: ["斜斩", 1, 0.65, 0.45, 0.88, 0xffad47],

@@ -1,6 +1,6 @@
 import { hidden, fogged, canCast } from "../src/mutation.js";
 import { clear, dist } from "../src/game.js";
-import { pace } from "../src/rules.js";
+import { pace, PREP } from "../src/rules.js";
 import { unlock } from "../src/combat.js";
 
 // 8 positions per side. Opposite sides alternate so the first seats are separated.
@@ -147,7 +147,11 @@ export function direct(c, match, dt) {
         (!p.team && !p.hunter && d < 4.5)
       )
         sim.ability();
-      if (!p.team && !p.hunter && !sim.ammo[sim.slot]) sim.load();
+      if (!p.team && !p.hunter && !sim.ammo[sim.slot] && !(p.energy > t)) {
+        const usable = (i) => sim.ammo[i] + sim.reserve[i] > 0;
+        if (sim.reserve[sim.slot]) sim.load();
+        else sim.switch(usable(0) ? 0 : usable(1) ? 1 : 2);
+      }
     }
     const med = sim.drops[0];
     const loot =
@@ -216,7 +220,7 @@ export function direct(c, match, dt) {
       (!b.type || (b.type === "device" && b.hp > 0)) &&
       p.team !== b.team &&
       clear(p, b, sim.boxes);
-  const melee = !!(p.team || p.hunter),
+  const melee = !sim.gun.cap,
     d = seen ? dist(p, b) : Infinity;
   const aim = seen ? b : brain.node;
   const heading =
@@ -272,8 +276,15 @@ export function direct(c, match, dt) {
   const large = match.units.length > 20;
   const infectedPace =
     match.progress.variant === 1 ? (large ? 0.79 : 0.84) : large ? 0.7 : 0.76;
+  // On compact maps six initial carriers start almost within reach.
+  // Ease pursuit for five seconds and ramp back up over the next fifteen.
+  const entry =
+    match.units.length >= 32 && sim.radius < 26
+      ? Math.min(1, Math.max(0, (PREP + 20 - t) / 15))
+      : 0;
   const speed =
-    (p.team ? infectedPace : p.hunter ? 0.88 : 0.96) * Math.sqrt(rate);
+    (p.team ? infectedPace * (1 - 0.27 * entry) : p.hunter ? 0.88 : 0.96) *
+    Math.sqrt(rate);
   const attempt =
     seen &&
     t >= brain.shot &&
@@ -292,7 +303,7 @@ export function direct(c, match, dt) {
     brain.shot =
       t +
       (p.team
-        ? 0.86 + Math.random() * 0.26
+        ? 0.86 + 0.42 * entry + Math.random() * 0.26
         : melee
           ? 0.4
           : 0.14 + Math.random() * 0.13);

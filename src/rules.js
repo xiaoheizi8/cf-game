@@ -3,7 +3,7 @@ export const PREP = 20;
 export const SURVIVAL = 100;
 export const END = PREP + SURVIVAL;
 export const hunterLimit = (n) => (n >= 32 ? 4 : n >= 6 ? 2 : 1);
-export const mothers = (n) => (n >= 32 ? 2 : 1);
+export const mothers = (n) => (n >= 32 ? 6 : 1);
 export const tempos = ["舒缓", "标准", "活跃"];
 export const pace = (i) => [0.68, 1, 1.48][i] ?? 1;
 export const defaults = [

@@ -207,7 +207,7 @@ test("server-style short taps queue even in the last active frame of a fast miss
   assert.equal(g.me.motion.chain, 1);
 });
 
-test("room gates attacks in prep, confirms held heavy hits and only sends the contact to its owner", () => {
+test("room permits practice in prep, confirms held heavy hits and only sends the contact to its owner", () => {
   const m = new Infection(
     Array.from({ length: 3 }, (_, id) => [id, { name: "P" + id }]),
     0,
@@ -219,7 +219,8 @@ test("room gates attacks in prep, confirms held heavy hits and only sends the co
   m.input(1, { slot: 2, alt: true, heavy: true, fire: true });
   advance(20);
   const sim = m.players.get(1).sim;
-  assert.equal(sim.me.motion, null);
+  assert.ok(sim.me.motion?.heavy);
+  assert.ok(m.units.every((p) => p.hp === 100));
   advance(1080);
   const [ghost, p] = m.units;
   Object.assign(ghost, { x: 0, z: 13, hp: 4000, max: 4000, shield: 0 });

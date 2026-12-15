@@ -17,14 +17,14 @@ const roster = (n) =>
       { ...initial, name: "P" + i, skin: i % 4 },
     ]),
   );
-test("32 seats rotate the two carriers and preserve per-seat scores for three rounds", () => {
+test("32 seats rotate six carriers and preserve per-seat scores for three rounds", () => {
   let series = { number: 1, total: 3, table: [], results: [] };
   for (let r = 1; r <= 3; r++) {
     const m = new Infection(roster(32), 0, () => 0);
     m.previousCarriers = series.carriers || [];
     m.clock = 19.98;
     m.step(0.02);
-    assert.equal(m.initialCarriers.length, 2);
+    assert.equal(m.initialCarriers.length, 6);
     assert.ok(!m.initialCarriers.some((i) => m.previousCarriers.includes(i)));
     m.units[17].k = r;
     m.winner = 0;
@@ -34,7 +34,7 @@ test("32 seats rotate the two carriers and preserve per-seat scores for three ro
     assert.equal(summary.table[0].k, (r * (r + 1)) / 2);
     assert.equal(summary.results.length, r);
     assert.equal(summary.roundMvp.k, r);
-    assert.equal(summary.carriers.length, 2);
+    assert.equal(summary.carriers.length, 6);
     series = nextRound(summary);
   }
   assert.equal(

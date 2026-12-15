@@ -225,6 +225,8 @@ export function pose(group, a, t, infected, near, gait, prop) {
     dual = paired(blade);
   const rightPose = meleePose(a, blade, t),
     leftPose = dual ? meleePose(a, blade, t, -1) : null;
+  rig.rightSwing = rightPose;
+  rig.leftSwing = leftPose;
   const action = rightPose || leftPose;
   const recoil = swing * 0.08;
   if (armed) {

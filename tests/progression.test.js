@@ -207,6 +207,8 @@ test("classic airdrop lands, grants temporary primary and restores the loadout",
   assert.equal(o.lands, 33);
   const sim = m.players.get(1).sim;
   Object.assign(sim.me, { x: o.x, z: o.z });
+  sim.ammo[0] = 19;
+  sim.reserve[0] = 42;
   step(m, 2);
   assert.equal(sim.gun, gear[0]);
   step(m, 1.1);
@@ -214,5 +216,6 @@ test("classic airdrop lands, grants temporary primary and restores the loadout",
   assert.equal(m.progress.objective, null);
   step(m, 18);
   assert.equal(sim.gun, gear[0]);
-  assert.equal(sim.ammo[0], 30);
+  assert.equal(sim.ammo[0], 19);
+  assert.equal(sim.reserve[0], 42);
 });

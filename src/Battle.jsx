@@ -1,3 +1,7 @@
+import "./field.css";
+import { isFull, onFullChange, setFull } from "./fullscreen.js";
+import { signals, focusSignal, cycleSignal } from "./signals.js";
+import { stickAxes, touchButtons } from "./thumb.js";
 import { lastStand } from "./stage.js";
 import { Echo, observe, award } from "./echo";
 import { Results, Cinema } from "./AfterAction";
@@ -18,7 +22,7 @@ import { CombatHud, Vital, Skills, feedback } from "./CombatHud";
 import { roleName } from "./combat";
 import { MutationHud, Draft } from "./MutationHud";
 import { hidden, fogged, has } from "./mutation";
-import { PREP, heavyStats, qualities } from "./rules";
+import { mothers, PREP, heavyStats, qualities } from "./rules";
 import { bindRoom } from "./client";
 import { gear, barrett, Match, clamp, modes, maps, supplies } from "./game";
 import { arena } from "./view";
@@ -125,7 +129,7 @@ export function tone(name, enabled = true, voice = 0) {
   o.stop(t + dur);
 }
 const fmt = (n) => String(Math.ceil(n)).padStart(2, "0");
-export function Radar({ game: g }) {
+export function Radar({ game: g, signal }) {
   const r = g.radius;
   const span = r + 1;
   return (
@@ -212,6 +216,18 @@ export function Radar({ game: g }) {
         g.remains?.map((a, i) => (
           <circle key={i} cx={a.x} cy={a.z} r=".65" fill="#ff63b1" />
         ))}
+      {signal && (
+        <g transform={`translate(${signal.point.x} ${signal.point.z})`}>
+          <circle r="2.75" fill="none" stroke="#011220" strokeWidth="1.25" />
+          <circle
+            r="2.75"
+            fill="none"
+            stroke={signal.color}
+            strokeWidth=".68"
+            strokeDasharray={signal.wait ? "1.6 1" : undefined}
+          />
+        </g>
+      )}
       {g.all
         ?.slice(1)
         .map(
@@ -292,8 +308,8 @@ function Scope({ g }) {
         />
       </svg>
       <span>
-        {g.zoom}×　
-        {g.canZoom ? (g.opts.touch ? "赤曜" : "Z 变倍") : "极光 · 定倍"}　{" "}
+        {g.zoom}×{"　"}
+        {g.deepZoom ? "再按退镜" : "再按 " + g.gun.optics[1] + "×"}　{" "}
         {g.reload ? "装填" : g.cool > 0 ? g.cool.toFixed(1) + " s" : "就绪"}
       </span>
     </div>
@@ -311,7 +327,6 @@ function BladeStatus({ g, w }) {
   const ready = !wind && !g.cool;
   let label = "就绪";
   if (p.dead) label = p.out ? "已退场" : "等待复活";
-  else if (g.opts.online && t < PREP) label = "准备阶段";
   else if (wind) label = "蓄力";
   else if (!ready) {
     const m = p.motion;
@@ -350,7 +365,47 @@ function BladeStatus({ g, w }) {
     </>
   );
 }
-function Hud({ g, input }) {
+function Signal({ s, manual, touch, onClick }) {
+  const detail = !s
+    ? "指引关"
+    : s.wait
+      ? s.wait + "s 后"
+      : s.expiry
+        ? "剩" + s.expiry + "s"
+        : s.elevation > 1.5
+          ? "上层"
+          : s.elevation < -1.5
+            ? "下层"
+            : manual
+              ? "锁定"
+              : "自动";
+  return (
+    <button
+      className="fieldSignal"
+      aria-label="切换补给指引"
+      onClick={onClick}
+      style={{ "--signal": s?.color || "#b9c9dc" }}
+    >
+      {s && (
+        <>
+          <ArrowUp
+            size={17}
+            strokeWidth={3}
+            style={{ transform: "rotate(" + s.angle + "rad)" }}
+          />
+          <b>{s.label}</b>
+          <strong>{Math.round(s.distance)}m</strong>
+        </>
+      )}
+      <span>{detail}</span>
+      {!touch && <kbd>T</kbd>}
+    </button>
+  );
+}
+function Hud({ g, input, action }) {
+  const list = g.scoped || input.board || g.bagOpen ? [] : signals(g);
+  const signal = focusSignal(list, g.focusKey);
+  const infinite = g.me.energy > g.clock || has(g.me, "flux");
   const p = g.me,
     w = g.gun,
     t = g.clock,
@@ -369,7 +424,15 @@ function Hud({ g, input }) {
         {qualities[g.opts.quality]}　{g.fps ? g.fps + " FPS" : ""}
       </div>
       {g.scoped && <Scope g={g} />}
-      <Radar game={g} />
+      <Radar game={g} signal={signal} />
+      {list.length > 0 && (
+        <Signal
+          s={signal}
+          manual={signal?.key === g.focusKey}
+          touch={g.opts.touch}
+          onClick={() => action("KeyT")}
+        />
+      )}
       <MutationHud g={g} />
       <div className="score">
         <b>
@@ -388,13 +451,15 @@ function Hud({ g, input }) {
               : "人类 / 感染者"
             : modes[g.opts.mode].title}
           <strong>
-            {net && t < PREP
-              ? "准备阶段"
-              : g.bio && !net
-                ? "波次  /  剩余"
-                : fmt(Math.floor(g.time / 60)) +
-                  ":" +
-                  fmt(Math.floor(g.time % 60))}
+            {net && t < PREP ? (
+              <span className={PREP - t <= 5 ? "count urgent" : "count"}>
+                {mothers(g.all.length)} 名母体 · <b>{Math.ceil(PREP - t)}s</b>
+              </span>
+            ) : g.bio && !net ? (
+              "波次  /  剩余"
+            ) : (
+              fmt(Math.floor(g.time / 60)) + ":" + fmt(Math.floor(g.time % 60))
+            )}
           </strong>
         </span>
         <b>
@@ -477,7 +542,18 @@ function Hud({ g, input }) {
         </strong>
         {w.cap ? (
           <>
-            <b>{g.ammo[g.slot]}</b> / {w.cap}
+            <b>{g.ammo[g.slot]}</b> /{" "}
+            <span
+              style={{
+                color: infinite
+                  ? "#72e8ff"
+                  : g.reserve[g.slot] === 0
+                    ? "#ff996b"
+                    : undefined,
+              }}
+            >
+              {infinite ? "∞" : g.reserve[g.slot]}
+            </span>
           </>
         ) : (
           <BladeStatus g={g} w={w} />
@@ -503,38 +579,34 @@ function Hud({ g, input }) {
                   ? p.awakening > t
                     ? "觉醒保护"
                     : "重生保护"
-                  : w.cap && !g.ammo[g.slot]
-                    ? "弹药耗尽 · 换弹"
+                  : w.cap && !infinite && !g.ammo[g.slot]
+                    ? g.reserve[g.slot]
+                      ? "弹匣空 · 换弹"
+                      : "备弹耗尽 · 切换装备"
                     : ""}
           </div>
         </>
       )}
       <div className="centerMsg">
-        {net && t < PREP ? (
-          <span className={PREP - t <= 5 ? "count urgent" : "count"}>
-            母体出现倒计时 <b>{Math.ceil(PREP - t)}</b>
-          </span>
-        ) : net && g.changed > t ? (
-          p.carrier ? (
-            "你是母体 · 追击人类"
-          ) : (
-            "已感染 · 追击人类"
-          )
-        ) : net && t < PREP + 2.5 ? (
-          "人类 · 坚持到倒计时结束"
-        ) : p.out ? (
-          "已被终结 · 观战中"
-        ) : p.dead ? (
-          "已阵亡 · " + Math.ceil(p.dead) + " 秒后重生"
-        ) : g.intermission ? (
-          "区域安全 · 下一波 " + Math.ceil(g.intermission)
-        ) : !net && g.bio && g.waveTime > t ? (
-          "第 " + g.wave + " 波"
-        ) : t < 3 ? (
-          modes[g.opts.mode].goal
-        ) : (
-          ""
-        )}
+        {net && t < PREP
+          ? null
+          : net && g.changed > t
+            ? p.carrier
+              ? "你是母体 · 追击人类"
+              : "已感染 · 追击人类"
+            : net && t < PREP + 2.5
+              ? "人类 · 坚持到倒计时结束"
+              : p.out
+                ? "已被终结 · 观战中"
+                : p.dead
+                  ? "已阵亡 · " + Math.ceil(p.dead) + " 秒后重生"
+                  : g.intermission
+                    ? "区域安全 · 下一波 " + Math.ceil(g.intermission)
+                    : !net && g.bio && g.waveTime > t
+                      ? "第 " + g.wave + " 波"
+                      : t < 3
+                        ? modes[g.opts.mode].goal
+                        : ""}
       </div>
       {!!input.board && (
         <div className={"board " + (net ? "bigBoard" : "")}>
@@ -555,7 +627,7 @@ function Hud({ g, input }) {
       {!g.opts.touch && t < (g.bio ? 5 : 9) && (
         <div className="hint">
           WASD 移动　空格 跳跃　左键 攻击　右键 狙击开镜或重刀　R 换弹　1–3
-          切换　B 背包　Tab 战绩　Esc {net ? "菜单" : "暂停"}
+          切换　B 背包　T 指引　Tab 战绩　Esc {net ? "菜单" : "暂停"}
         </div>
       )}
     </div>
@@ -564,9 +636,19 @@ function Hud({ g, input }) {
 export default function Battle({ options, exit, save, replay, link }) {
   const canvas = useRef(),
     api = useRef({}),
+    [full, showFull] = useState(isFull),
+    [fullError, showError] = useState(false),
     [status, setStatus] = useState("loading"),
     [stage, setStage] = useState(0),
     [, tick] = useState(0);
+  useEffect(
+    () =>
+      onFullChange(() => {
+        showFull(isFull());
+        showError(false);
+      }),
+    [],
+  );
   useEffect(() => {
     const c = canvas.current,
       touch = matchMedia("(pointer: coarse)").matches;
@@ -669,6 +751,12 @@ export default function Battle({ options, exit, save, replay, link }) {
     function unlock() {
       if (document.pointerLockElement === c) document.exitPointerLock();
     }
+    const { press, clear } = touchButtons(
+      input,
+      (key) => (key === "fire" ? game.fire() : game.heavy()),
+      rotate,
+      () => !look && !paused && !game.bagOpen && !game.me.dead,
+    );
     function pause() {
       if (!view) return;
       game.bagOpen = false;
@@ -676,6 +764,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       sound?.mute(true);
       paused = true;
       keys = {};
+      clear();
       for (const k in input) input[k] = 0;
       game.aim = false;
       game.idle?.();
@@ -725,6 +814,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       if (k === "KeyB") {
         game.bagOpen = true;
         keys = {};
+        clear();
         for (const key in input) input[key] = 0;
         game.aim = false;
         game.idle?.();
@@ -745,6 +835,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       if (/^Digit[456]$/.test(k))
         game.choose?.(game.options?.[Number(k[5]) - 4]);
       if (k === "KeyZ") game.toggleZoom();
+      if (k === "KeyT" && !game.scoped) cycleSignal(game);
 
       if (k === "KeyV") game.heavy();
       if (k === "KeyF") game.transform();
@@ -762,7 +853,7 @@ export default function Battle({ options, exit, save, replay, link }) {
         setStatus("review");
       }
     }
-    api.current = { game, input, touch, pause, resume, action, review };
+    api.current = { game, input, press, touch, pause, resume, action, review };
     on(window, "blur", pause);
     on(document, "visibilitychange", () => {
       if (document.hidden) pause();
@@ -816,7 +907,7 @@ export default function Battle({ options, exit, save, replay, link }) {
         game.fire();
       }
       if (e.button === 2) {
-        if (game.canScope) game.aim = true;
+        if (game.canScope) game.toggleZoom();
         else if (!game.gun.cap) {
           input.alt = true;
           game.heavy();
@@ -826,7 +917,7 @@ export default function Battle({ options, exit, save, replay, link }) {
     on(window, "mouseup", (e) => {
       if (e.sourceCapabilities?.firesTouchEvents) return;
       if (e.button === 0) input.fire = false;
-      if (e.button === 2) input.alt = game.aim = false;
+      if (e.button === 2) input.alt = false;
     });
     on(c, "pointerdown", (e) => {
       if (!view || paused || game.bagOpen || e.pointerType === "mouse") return;
@@ -842,7 +933,8 @@ export default function Battle({ options, exit, save, replay, link }) {
           64 * (options.sizes?.stick ?? options.buttonSize ?? 1);
       if ((overStick || e.clientX < innerWidth * 0.4) && !stick)
         stick = { id: e.pointerId, x: e.clientX, y: e.clientY };
-      else look = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      else if (!look && !overStick && e.clientX >= innerWidth * 0.4)
+        look = { id: e.pointerId, x: e.clientX, y: e.clientY };
     });
     on(document, "mousemove", (e) => {
       if (
@@ -855,8 +947,15 @@ export default function Battle({ options, exit, save, replay, link }) {
     on(c, "pointermove", (e) => {
       if (!view || paused || game.bagOpen || e.pointerType === "mouse") return;
       if (e.pointerId === stick?.id) {
-        input.x = clamp((e.clientX - stick.x) / 42, -1, 1);
-        input.z = clamp((stick.y - e.clientY) / 42, -1, 1);
+        Object.assign(
+          input,
+          stickAxes(
+            e.clientX - stick.x,
+            stick.y - e.clientY,
+            options.sizes?.stick ?? options.buttonSize ?? 1,
+            input.run,
+          ),
+        );
       }
       if (e.pointerId === look?.id) {
         rotate(e.clientX - look.x, e.clientY - look.y);
@@ -869,11 +968,14 @@ export default function Battle({ options, exit, save, replay, link }) {
       if (e.pointerId === stick?.id) {
         stick = null;
         input.x = input.z = 0;
+        input.run = false;
       }
       if (e.pointerId === look?.id) look = null;
     }
     on(window, "pointerup", release);
     on(window, "pointercancel", release);
+    on(c, "lostpointercapture", release);
+    let wielded;
     function loop(now) {
       frame = requestAnimationFrame(loop);
       if (game.review) {
@@ -891,11 +993,16 @@ export default function Battle({ options, exit, save, replay, link }) {
       let dt = Math.min(0.12, Math.max(0, (now - last) / 1000));
       last = now;
       const k = (s) => keys[s] || 0;
+      if (touch) {
+        const id = game.gun.id;
+        if (wielded !== undefined && wielded !== id) clear("fire", "alt");
+        wielded = id;
+      }
       input.board = k("Tab");
       const state = {
         x: k("KeyD") - k("KeyA") || input.x || 0,
         z: k("KeyW") - k("KeyS") || input.z || 0,
-        run: k("ShiftLeft") || (touch && input.z > 0.94),
+        run: k("ShiftLeft") || (touch && input.run),
         crouch: k("KeyC") || input.crouch || 0,
         jump: k("Space") || input.jump,
         fire: input.fire,
@@ -914,10 +1021,12 @@ export default function Battle({ options, exit, save, replay, link }) {
         keys.KeyV = 0;
       }
       if (game.me.dead && touch) {
+        clear();
         input.fire = false;
         input.jump = false;
         input.crouch = false;
         input.x = input.z = 0;
+        input.run = false;
         stick = look = null;
       }
       if (!game.done) game.echo.step(game, elapsed);
@@ -958,18 +1067,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       view?.close();
     };
   }, []);
-  const { game: g, input, pause, resume, action, touch } = api.current;
-  const press = (k) => ({
-    onPointerDown: (e) => {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      input[k] = true;
-      if (k === "fire") g.fire();
-      if (k === "alt") g.heavy();
-    },
-    onPointerCancel: () => (input[k] = false),
-    onLostPointerCapture: () => (input[k] = false),
-    onPointerUp: () => (input[k] = false),
-  });
+  const { game: g, input, pause, resume, action, touch, press } = api.current;
   const end = g?.done;
   return (
     <div className="battle">
@@ -979,7 +1077,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       )}
       {status === "play" && g && !g.echo.clip && (
         <>
-          <Hud g={g} input={input} />
+          <Hud g={g} input={input} action={action} />
           <Skills g={g} />
           <Draft g={g} />
           {g.bagOpen && <PackPicker g={g} action={action} />}
@@ -1007,7 +1105,10 @@ export default function Battle({ options, exit, save, replay, link }) {
                 "--size": options.buttonSize || 1,
               }}
             >
-              <div className="stick" style={controlStyle(options, "stick")}>
+              <div
+                className={input.run ? "stick running" : "stick"}
+                style={controlStyle(options, "stick")}
+              >
                 <i
                   style={{
                     transform:
@@ -1047,7 +1148,7 @@ export default function Battle({ options, exit, save, replay, link }) {
                   aria-label="变倍"
                   onClick={() => g.toggleZoom()}
                 >
-                  {g.zoom === 2 ? "4×" : "2×"}
+                  {g.deepZoom ? "退镜" : g.gun.optics[1] + "×"}
                 </button>
               )}
               <button
@@ -1076,10 +1177,13 @@ export default function Battle({ options, exit, save, replay, link }) {
                   {g.canScope && (
                     <button
                       style={controlStyle(options, "alt")}
-                      aria-label={g.aim ? "退出瞄准" : "瞄准"}
-                      onClick={() => (g.aim = !g.aim)}
+                      aria-label={
+                        !g.aim ? "瞄准" : g.deepZoom ? "退出瞄准" : "放大瞄准"
+                      }
+                      className={g.aim ? "zoomToggle" : ""}
+                      onClick={() => g.toggleZoom()}
                     >
-                      <Scan />
+                      {g.aim ? g.zoom + "×" : <Scan />}
                     </button>
                   )}
                 </>
@@ -1119,7 +1223,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       )}
       {status !== "play" && status !== "review" && status !== "loading" && (
         <div className="overlay">
-          <section className={end ? "dialog endSheet" : "dialog"}>
+          <section className={end ? "dialog endSheet" : "dialog pauseSheet"}>
             <small>
               {link ? "多人生化" : modes[options.mode].title}　/　
               {maps[options.map]}
@@ -1159,28 +1263,35 @@ export default function Battle({ options, exit, save, replay, link }) {
               <p>请启用浏览器硬件加速并使用支持 WebGL 2 的浏览器。</p>
             ) : (
               <p>
-                {g?.bio && (
-                  <>
-                    F 变身猎手，E 使用技能。联机二阶感染者按 G
-                    发动专属技能，4、5、6
-                    选择潜能或形态。手机点击对应按钮。屏障抵挡 40
-                    伤害，星潮震退近敌，狂奔消耗 {g.me.full ? 250 : 25} 生命。
-                    <br />
-                  </>
-                )}
-                {link &&
-                  "联机对局不会暂停。人类靠近菱形补给箱即可拾取，感染者使用裂变爪。"}
-                C 按住下蹲，I 检视，X 跳过回放或切换观战。B 打开背包，按 1–6
-                选择。近战时左键轻刀，右键或 V 重刀，长按连击。巴雷特开镜后用 Z
-                或滚轮变倍，手机点倍率键。
+                {touch
+                  ? "左侧轻推慢走、前推到底冲刺。按住攻击或重刀滑动转向，点按瞄准键依次开镜、放大、退镜。"
+                  : "WASD 移动，Shift 冲刺，空格跳跃，C 下蹲。左键攻击，右键或 V 重刀，狙击时点按右键或 Z 依次开镜、放大、退镜。R 换弹，1–3 切换装备，B 选背包。"}
                 <br />
                 {touch
-                  ? "左侧滑动移动，右侧滑动转向。长按准星攻击，轻刀和重刀都可长按。"
-                  : "WASD 移动，Shift 冲刺，空格跳跃，鼠标左键攻击，狙击右键开镜，R 换弹，数字键 1–3 切换武器。未锁定鼠标时可按住鼠标拖动转向。"}
+                  ? "点按指引切换目标。"
+                  : "T 切换补给指引，I 检视，X 跳过回放或切换观战。"}
+                备弹耗尽可拾取蓝箱。
+                {g?.bio && (
+                  <>
+                    <br />
+                    {touch ? "点按技能或变身按钮。" : "E 技能，F 变身。"}
+                    {link &&
+                      (touch
+                        ? "准备期可试射，消耗弹药。"
+                        : "G 进阶技能，4–6 选择潜能或形态。准备期可试射，消耗弹药。")}
+                  </>
+                )}
               </p>
             )}
             <div className="actions">
               <button onClick={exit}>返回大厅</button>
+              {status === "pause" && (
+                <button
+                  onClick={async () => showError(!(await setFull(!isFull())))}
+                >
+                  {fullError ? "全屏不可用" : full ? "退出全屏" : "全屏"}
+                </button>
+              )}
               {status !== "error" && !g?.nextIn && (
                 <button className="gold" onClick={end ? replay : resume}>
                   {end ? (link ? "返回房间并准备" : "再来一局") : "继续游戏"}

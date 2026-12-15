@@ -37,7 +37,7 @@ export function Skills({ g }) {
   const mobile = g.opts.touch;
   let hint = g.opts.online
     ? t < PREP
-      ? "准备阶段"
+      ? "可试射 · 消耗弹药"
       : t < PREP + 15
         ? "觉醒倒计时 " + Math.ceil(PREP + 15 - t) + "s"
         : "残局或剩余 25 秒觉醒"

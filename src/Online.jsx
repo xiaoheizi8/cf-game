@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from "react";
 import { Users, Copy, Check, X, Radio, ChevronRight } from "lucide-react";
+import { enterBattle } from "./fullscreen.js";
 import Battle from "./Battle";
 import { VariantPicker, Traits } from "./MutationHud";
 import { variants } from "./mutation";
@@ -184,7 +185,7 @@ export function Online({ data, exit, save, quick, set }) {
         {!room ? (
           <>
             <p>
-              全员人类开局，准备 20 秒后随机选出 {mothers(data.size)}{" "}
+              准备期可试射，不伤队友。20 秒后随机选出 {mothers(data.size)}{" "}
               名母体。每回合坚持 100 秒，三回合累计积分。
             </p>
             <VariantPicker data={data} set={set} />
@@ -245,8 +246,8 @@ export function Online({ data, exit, save, quick, set }) {
                 秒时所有幸存者都可变身。用近战终结全部感染者可提前获胜。
               </p>
               <p>
-                E 使用技能。人类获得临时护盾，猎手震退近敌，感染者消耗 25
-                生命加速。二阶感染者可按 G 消耗 35
+                E 使用技能。人类获得临时护盾，猎手震退近敌，感染者消耗 250
+                生命加速。二阶感染者可按 G 消耗 500
                 生命发动专属技能。手机点击技能按钮。
               </p>
             </details>
@@ -268,7 +269,10 @@ export function Online({ data, exit, save, quick, set }) {
             <button
               className="gold finish"
               disabled={busy}
-              onClick={() => connect("create")}
+              onClick={() => {
+                enterBattle(data);
+                connect("create");
+              }}
             >
               创建房间 · {maps[data.map]}
               <ChevronRight size={18} />
@@ -276,6 +280,7 @@ export function Online({ data, exit, save, quick, set }) {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                enterBattle(data);
                 connect("join");
               }}
             >
