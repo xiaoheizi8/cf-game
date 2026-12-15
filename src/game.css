@@ -10,6 +10,50 @@
     inset 0 0 55px #0009;
   transform: translate(-50%, -50%);
 }
+.enterMap {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 10;
+  color: white;
+  background:
+    radial-gradient(ellipse at 70% 5%, #253e59, transparent 65%),
+    linear-gradient(135deg, #0d1d2d, #040912);
+}
+.enterMap div {
+  width: min(440px, 68vw);
+}
+.enterMap small {
+  letter-spacing: 0.17em;
+  color: #8acede;
+}
+.enterMap strong {
+  display: block;
+  margin: 10px 0 19px;
+  font-size: clamp(26px, 4vw, 50px);
+  font-style: italic;
+}
+.enterMap i {
+  display: block;
+  height: 3px;
+  background: #a9d6ff2b;
+}
+.enterMap i:after {
+  content: "";
+  display: block;
+  background: #ffcb5b;
+  box-shadow: 0 0 13px #ffa52c88;
+  height: 100%;
+  width: var(--progress);
+  transition: width 0.15s;
+}
+.enterMap span {
+  display: block;
+  color: #aec5da;
+  font-size: 13px;
+  margin-top: 12px;
+}
 .battle {
   touch-action: none;
   background: #172738;

@@ -141,13 +141,18 @@ export function pose(group, a, t, infected, near, gait, prop) {
   const left = legPose(gait, -1);
   b.Pelvis.position.y = left.pelvis - 0.71 * down;
   b.Pelvis.rotation.x = down * 1.54;
+  // Let the hips follow a turn slightly later than the shoulders.
+  b.Pelvis.rotation.y = gait.turn * (1 - down);
+  b.Pelvis.rotation.z = Math.sin(phase) * 0.037 * move * (1 - down);
   b.Spine.rotation.set(
     (infected ? -0.18 : -0.02) -
       move * gait.forward * 0.135 +
       hit * 0.24 +
       aw * 0.17 -
       0.18 * land,
-    Math.sin(phase) * 0.1 * move * gait.forward + 0.1 * gait.side * move,
+    Math.sin(phase) * 0.095 * move * gait.forward +
+      0.1 * gait.side * move -
+      gait.turn * 0.84,
     -0.039 * Math.max(-6, Math.min(6, side)) + 0.02 * Math.sin(t * 3),
   );
   if (action) {
@@ -159,7 +164,7 @@ export function pose(group, a, t, infected, near, gait, prop) {
         action.hit * 0.19 + action.prep * 0.12,
       );
   }
-  b.Head.rotation.y = action ? -action.twist * 0.65 : 0;
+  b.Head.rotation.y = (action ? -action.twist * 0.65 : 0) - gait.turn * 0.22;
   b.Head.rotation.x = infected ? 0.14 : 0.03;
   if (a.hunter) {
     const rank = a.elite || a.hunts >= 4 ? 2 : a.hunts >= 2 ? 1 : 0;

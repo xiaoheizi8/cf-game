@@ -1,3 +1,4 @@
+import { preload } from "./rig";
 import { ControlEditor } from "./Controls";
 import React, { useEffect, useState, useRef } from "react";
 import { styleFor } from "./melee.js";
@@ -472,6 +473,10 @@ function Popup({ type, close, data, set }) {
   );
 }
 function App() {
+  useEffect(() => {
+    const timer = setTimeout(preload, 200);
+    return () => clearTimeout(timer);
+  }, []);
   const [data, change] = useState(read),
     [tab, go] = useState(0),
     [popup, open] = useState(""),

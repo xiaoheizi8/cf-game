@@ -1,6 +1,8 @@
-import { gear } from "./game";
+import { gear } from "./game.js";
+import { Playback } from "./playback.js";
 // Only the camera is local. All position, combat and pickup decisions come from the room.
 export function bindRoom(link, game) {
+  const playback = new Playback();
   let pendingLoad = false,
     advanced = false,
     pick = null,
@@ -19,30 +21,10 @@ export function bindRoom(link, game) {
       game.world.broken = s.broken;
     }
     const yaw = game.clock ? game.me.yaw : me.yaw;
-    const last = new Map(game.all.map((a) => [a.id, a]));
     game.me = { ...me, yaw };
-    game.all = [
-      game.me,
-      ...s.units
-        .filter((a) => a !== me)
-        .map((a) => {
-          const old = last.get(a.id);
-          if (
-            old &&
-            !old.dead &&
-            !a.dead &&
-            Math.hypot(old.x - a.x, old.z - a.z) < 2
-          ) {
-            a.toY = a.y || 0;
-            a.y = old.y || 0;
-            a.toX = a.x;
-            a.toZ = a.z;
-            a.x = old.x;
-            a.z = old.z;
-          }
-          return a;
-        }),
-    ];
+    game.all = [game.me, ...s.units.filter((a) => a !== me)];
+    playback.receive(game.all, s.clock, link.id);
+    game.renderTime = s.clock;
     if (game.pack !== s.pack) {
       game.pack = s.pack;
       game.kit = game.packs[s.pack].map((i) => gear[i]);
@@ -153,13 +135,8 @@ export function bindRoom(link, game) {
   }
   game.step = (dt, state) => {
     send(performance.now(), state);
-    for (const a of game.all)
-      if (a.toX != null) {
-        const k = 1 - Math.exp(-dt * 34);
-        a.y += (a.toY - a.y) * k;
-        a.x += (a.toX - a.x) * k;
-        a.z += (a.toZ - a.z) * k;
-      }
+    playback.step(dt);
+    game.renderTime = game.clock + Math.min(0.04, playback.elapsed);
   };
   game.idle = () => {
     pick = null;

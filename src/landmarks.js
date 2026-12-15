@@ -145,12 +145,6 @@ export function landmarks(scene, game, shape, model, sign) {
       }
     }
   } else {
-    const moon = new T.Mesh(
-      new T.CircleGeometry(5.2, 48),
-      new T.MeshBasicMaterial({ color: 0xffcee7, fog: false }),
-    );
-    moon.position.set(-12, 26, -48);
-    scene.add(moon);
     for (const s of [-1, 1]) {
       b(0, 6, s * 27, 31, 2.8, 2, night);
       light(0, 5, s * 25.95, 31, 0.1, 0.1, pink);

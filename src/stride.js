@@ -7,6 +7,8 @@ export function advance(g, p, dt) {
   const d = Math.hypot(dx, dz),
     air = !!(p.air || p.jump);
   const reset = g.x == null || p.dead || g.dead || dt > 0.3 || d > 1.85;
+  const turnDelta = (p.yaw || 0) - (g.yaw ?? p.yaw ?? 0);
+  g.yaw = p.yaw || 0;
   g.x = p.x;
   g.z = p.z;
   g.dead = !!p.dead;
@@ -18,6 +20,7 @@ export function advance(g, p, dt) {
       forward: 0,
       side: 0,
       speed: 0,
+      turn: 0,
       air,
       landing: 0,
     });
@@ -27,6 +30,12 @@ export function advance(g, p, dt) {
   if (!air && g.air) g.contact = 2;
   g.air = air;
   const k = 1 - Math.exp(-dt * 17);
+  const yawRate = Math.atan2(Math.sin(turnDelta), Math.cos(turnDelta)) / dt;
+  g.turn = blend(
+    g.turn,
+    clamp(yawRate * 0.056, -0.32, 0.32),
+    1 - Math.exp(-dt * 10),
+  );
   g.speed = blend(g.speed, Math.min(13, speed), k);
   g.weight = blend(g.weight, air ? 0 : clamp(g.speed / 1.45, 0, 1), k);
   if (air || d < 0.00001) return g;

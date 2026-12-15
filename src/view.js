@@ -1,3 +1,6 @@
+import { horizon } from "./horizon.js";
+import { contactShadows, practicals } from "./scenery.js";
+import { FrameBudget } from "./playback.js";
 import { advance } from "./stride.js";
 import { streaks } from "./trails";
 import { preload, pose, gloves } from "./rig";
@@ -12,13 +15,15 @@ import { paired, meleePose, swing, motionStats } from "./melee.js";
 import { bladeView } from "./bladeView.js";
 import { edge } from "./combat";
 import * as T from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { bake } from "./bake.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { gear } from "./game";
 
 // Local-space modeling primitives. Bake each rigid part into one draw call.
+
 function model() {
-  const parts = [];
+  const parts = [],
+    boxes = [];
   function part(g, x, y, z, c, rx, ry, rz) {
     g = g.index ? g.toNonIndexed() : g;
     const color = new T.Color(c),
@@ -26,24 +31,17 @@ function model() {
     const attr = new T.BufferAttribute(new Float32Array(n * 3), 3);
     for (let i = 0; i < n; i++) attr.setXYZ(i, color.r, color.g, color.b);
     g.setAttribute("color", attr);
-    g.rotateX(rx || 0);
-    g.rotateY(ry || 0);
-    g.rotateZ(rz || 0);
+    if (rx) g.rotateX(rx);
+    if (ry) g.rotateY(ry);
+    if (rz) g.rotateZ(rz);
     g.translate(x, y, z);
     parts.push(g);
   }
   return {
-    box: (x, y, z, w, h, d, c, rx, ry, rz, r = 0) =>
-      part(
-        r ? new RoundedBoxGeometry(w, h, d, 1, r) : new T.BoxGeometry(w, h, d),
-        x,
-        y,
-        z,
-        c,
-        rx,
-        ry,
-        rz,
-      ),
+    box: (x, y, z, w, h, d, c, rx, ry, rz, r = 0) => {
+      if (!r) boxes.push([x, y, z, w, h, d, c, rx, ry, rz]);
+      else part(new RoundedBoxGeometry(w, h, d, 1, r), x, y, z, c, rx, ry, rz);
+    },
     contour: (points, thickness, color) => {
       const outline = new T.Shape(points.map(([z, y]) => new T.Vector2(-z, y)));
       const g = new T.ExtrudeGeometry(outline, {
@@ -65,7 +63,7 @@ function model() {
       part(new T.CylinderGeometry(r, r, h, 12), x, y, z, c, rx, 0, rz),
     build: () =>
       new T.Mesh(
-        mergeGeometries(parts),
+        bake(boxes, parts),
         new T.MeshStandardMaterial({
           vertexColors: true,
           roughness: 0.65,
@@ -836,22 +834,18 @@ export function field(scene, game) {
     [0xb6e1ff, 0x436e90, 0xc5d9e8],
     [0x853579, 0x413763, 0x282944],
   ][map];
-  const gradient = document.createElement("canvas");
-  gradient.width = 2;
-  gradient.height = 512;
-  const ctx = gradient.getContext("2d");
-  const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(
-    0,
-    ["#397baa", "#a7563c", "#1b4556", "#15589f", "#100f34"][map],
-  );
-  grad.addColorStop(0.55, new T.Color(sky).getStyle());
-  if (map === 4) grad.addColorStop(0.72, "#270f38");
-  grad.addColorStop(1, "#ffffff");
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 2, 512);
-  scene.background = new T.CanvasTexture(gradient);
-  scene.background.colorSpace = T.SRGBColorSpace;
+  const skyTime = horizon(scene, map, game.opts.quality);
+  const key = scene.children.find((o) => o.isDirectionalLight);
+  key.position.set(-20, 25, -26);
+  key.color.set([0xffedcf, 0xffc185, 0x90edff, 0xe2f8ff, 0xff99e4][map]);
+  const fill = scene.children.find((o) => o.isHemisphereLight);
+  fill.groundColor.set(map === 3 ? 0x9daec5 : 0x676281);
+  fill.intensity = map === 4 ? 1.45 : 1.87;
+  let animate;
+  const updateSky = (t) => {
+    skyTime.time.value = t;
+    animate?.(t);
+  };
   scene.fog = new T.Fog(
     map === 4 ? 0x341c54 : sky,
     18,
@@ -883,11 +877,11 @@ export function field(scene, game) {
     scene.add(label);
   };
   if (map >= 3) {
-    const animate = landmarks(scene, game, shape, model, sign);
+    animate = landmarks(scene, game, shape, model, sign);
     const surface = build();
     surface.castShadow = surface.receiveShadow = true;
     scene.add(surface);
-    return animate;
+    return updateSky;
   }
   // Painted lanes and worn paving.
   for (let s of [-1, 1]) {
@@ -1086,6 +1080,7 @@ export function field(scene, game) {
   const mesh = build();
   mesh.castShadow = mesh.receiveShadow = true;
   scene.add(mesh);
+  return updateSky;
 }
 function actor(bio, friend, a) {
   const { box: b, build } = model(),
@@ -1445,7 +1440,8 @@ function effects(scene) {
     while (index < pool.length) pool[index++].visible = false;
   };
 }
-export function arena(canvas, game) {
+export async function arena(canvas, game, phase) {
+  await phase(0);
   const renderer = new T.WebGLRenderer({
     canvas,
     antialias: !!game.opts.quality,
@@ -1466,11 +1462,15 @@ export function arena(canvas, game) {
       bottom: -27,
       left: -27,
       right: 27,
-      far: 65,
+      far: 92,
     });
     sun.shadow.normalBias = 0.04;
   }
+  await phase(1);
   const weather = field(scene, game);
+  contactShadows(scene, game.world?.walls ?? game.boxes);
+  if (game.opts.quality) practicals(scene, game.opts.map);
+  await phase(2);
   const arms = new T.Scene(),
     eye = new T.PerspectiveCamera(65, 1, 0.01, 6);
   const guns = new Map();
@@ -1500,7 +1500,17 @@ export function arena(canvas, game) {
   const hands = gloves(model);
   const anchor = new T.Vector3();
   arms.add(...hands);
-  const bots = new Map();
+  const bots = new Map(),
+    templates = new Map(),
+    budget = new FrameBudget();
+  const frustum = new T.Frustum(),
+    viewProjection = new T.Matrix4(),
+    bounds = new T.Sphere(new T.Vector3(), 2.25);
+  const gentle = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let visualFov = 72,
+    lean = 0;
+  const crowd = game.opts.online && game.all.length >= 24;
+  const fidelity = ultra ? 48 : game.opts.quality ? 36 : 20;
   let resolution = 1,
     mark = performance.now(),
     frames = 0,
@@ -1534,53 +1544,57 @@ export function arena(canvas, game) {
     if (!props.has(key)) props.set(key, weapon(w, true, side));
     return props.get(key).clone();
   };
+  await phase(3);
+  await renderer.compileAsync(scene, camera);
   let lastFrame;
   function draw() {
     const now = performance.now();
+    if (!lastFrame) mark = now;
     frames++;
     if (now - mark >= 1250) {
       game.fps = Math.round((frames * 1000) / (now - mark));
-      const next = T.MathUtils.clamp(
-        resolution + (game.fps < 36 ? -0.12 : game.fps > 54 ? 0.06 : 0),
-        0.6,
-        1,
-      );
-      if (next !== resolution) {
-        resolution = next;
-        resize();
-      }
       frames = 0;
       mark = now;
     }
+    const ms = now - (lastFrame ?? now);
+    if (budget.sample(ms)) {
+      resolution = budget.scale;
+      resize();
+    }
     if (game.opts.quality && now > shadowAt) {
       renderer.shadowMap.needsUpdate = true;
-      shadowAt = now + (resolution < 0.8 ? 500 : 150);
+      shadowAt = now + (resolution < 0.8 ? 460 : crowd ? 240 : 150);
     }
     const p = game.me,
-      t = game.clock;
-    const dt = (now - (lastFrame ?? now)) / 1000;
+      t = game.renderTime ?? game.clock;
+    const dt = ms / 1000;
     lastFrame = now;
     for (const a of game.all) {
       const gait = gaits.get(a.id) || {};
-      const sampled = game.opts.online && a === p;
-      const delta = sampled ? t - (gait.clock ?? t) : dt;
-      gait.clock = t;
-      gaits.set(a.id, advance(gait, a, delta));
+      gaits.set(a.id, advance(gait, a, dt));
     }
     const watch = p.out ? game.all.find((a) => a.team && !a.dead) : null;
+    const steps = gaits.get(p.id);
+    const moving = gentle || watch || p.dead || game.scoped ? 0 : steps.weight;
+    lean += (-steps.side * moving * 0.009 - lean) * (1 - Math.exp(-12 * dt));
+    const bounce =
+      moving * 0.013 * Math.cos(steps.phase * Math.PI * 4) -
+      (gentle || watch || p.dead || game.scoped ? 0 : steps.landing * 0.039);
     camera.position.set(
       watch?.x ?? p.x,
-      watch ? height(watch) + 1.68 : height(p) + (p.dead ? 0.65 : 1.58),
+      watch
+        ? height(watch) + 1.68
+        : height(p) + (p.dead ? 0.65 : 1.58) + bounce,
       watch?.z ?? p.z,
     );
     camera.rotation.set(
       watch ? 0 : game.pitch,
       -(watch?.yaw ?? p.yaw),
-      0,
+      lean,
       "YXZ",
     );
     battleFx?.(t);
-    camera.fov =
+    const targetFov =
       p.rush > t
         ? 81
         : game.zoom > 1
@@ -1588,7 +1602,19 @@ export function arena(canvas, game) {
               2 * Math.atan(Math.tan(Math.PI / 5) / game.zoom),
             )
           : 72;
+    visualFov =
+      game.scoped || gentle || visualFov < 71
+        ? targetFov
+        : T.MathUtils.lerp(visualFov, targetFov, 1 - Math.exp(-11 * dt));
+    camera.fov = visualFov;
     camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    frustum.setFromProjectionMatrix(
+      viewProjection.multiplyMatrices(
+        camera.projectionMatrix,
+        camera.matrixWorldInverse,
+      ),
+    );
     weather?.(t);
     fx(
       game.all.filter((a) => !hidden(p, a, t)),
@@ -1601,8 +1627,13 @@ export function arena(canvas, game) {
       mesh.children[0].rotation.y = 2 * t;
     });
     for (const b of bots.values()) b.visible = false;
+    let rigsLeft = crowd ? 3 : 8;
     for (let i = 1; i < game.all.length; i++) {
       const a = game.all[i];
+      bounds.center.set(a.x, height(a) + 1.15, a.z);
+      if (watch === a || hidden(p, a, t) || !frustum.intersectsSphere(bounds))
+        continue;
+      const distance = camera.position.distanceTo(bounds.center);
       const infected = game.bio && !!a.team;
       const key =
         (game.opts.online ? a.id : i) * 64 +
@@ -1622,24 +1653,34 @@ export function arena(canvas, game) {
                 : Number(infected));
       let bot = bots.get(key);
       if (!bot) {
-        bot = actor(infected, !a.team, a);
-        bot.add(tag(a));
-        scene.add(bot);
+        const kind =
+          (key % 64) + ":" + !!a.team + ":" + (infected ? a.strain : "");
+        if (!templates.has(kind))
+          templates.set(kind, actor(infected, !a.team, a));
+        bot = templates.get(kind).clone();
+        bot.children[0].material = bot.children[0].material.clone();
+        bot.add(new T.Group());
         bots.set(key, bot);
       }
-      const label = bot.children[5];
+      if (!bot.parent) scene.add(bot);
+      let label = bot.children[5];
       label.visible =
         (game.opts.online &&
-          (!a.bot ||
-            a.carrier ||
-            a.hunter ||
-            Math.hypot(a.x - p.x, a.z - p.z) < 8)) ||
+          (!a.bot || a.carrier || a.hunter || distance < 8)) ||
         a.boss ||
         a.runner ||
         a.hitUntil + 1.5 > t;
       if (label.visible) {
+        if (!label.isSprite) {
+          bot.remove(label);
+          label = tag(a);
+          bot.add(label);
+          // The tag is always slot five, before the optional skeleton.
+          if (bot.children.length > 6)
+            bot.children.splice(5, 0, bot.children.pop());
+        }
         label.userData.update(a);
-        const scale = Math.min(1, Math.hypot(a.x - p.x, a.z - p.z) / 5);
+        const scale = Math.min(1, distance / 5);
         label.scale.set(1.55 * scale, 0.34 * scale, 1);
       }
       if (a.boss) bot.scale.set(1.48, 1.08, 1.48);
@@ -1661,7 +1702,7 @@ export function arena(canvas, game) {
                       ? 0x293f4e
                       : 0,
       );
-      bot.visible = !hidden(p, a, t) && watch !== a;
+      bot.visible = true;
       const gait = gaits.get(a.id);
       bot.position.set(a.x, height(a), a.z);
       bot.rotation.y = -a.yaw;
@@ -1674,12 +1715,22 @@ export function arena(canvas, game) {
         a.flash > t &&
         (a.held == null || a.held < 0 || gear[a.held]?.cap > 0);
       bot.children[0].position.y = bot.children[3].visible ? 0.045 : 0;
+      const threshold =
+        fidelity * (crowd ? 0.8 : 1) * Math.max(0.7, resolution);
       const near =
-        Math.hypot(a.x - p.x, a.z - p.z) <
-        (ultra ? 48 : game.opts.quality ? 36 : 20);
-      pose(bot, a, t, infected, near, gait, prop);
+        game.scoped ||
+        distance < threshold + (bot.userData.rig?.body.visible ? 1.6 : 0);
+      const articulated =
+        near && (bot.userData.rig || distance < 8 || rigsLeft-- > 0);
+      pose(bot, a, t, infected, !!articulated, gait, prop);
+      if (bot.userData.rig)
+        bot.userData.rig.mesh.castShadow =
+          distance < (crowd ? 11 : 18) && resolution > 0.7;
       if (a.dead && (!near || !bot.userData.rig)) bot.visible = false;
     }
+    // Invisible Object3Ds still traverse their entire skeleton during updateMatrixWorld.
+    for (const b of bots.values())
+      if (b.parent && !b.visible) b.removeFromParent();
     renderer.clear();
     renderer.render(scene, camera);
     if (p.dead || game.scoped) return;
@@ -1817,6 +1868,7 @@ export function arena(canvas, game) {
         m.geometry.dispose();
         m.material.dispose();
       }
+      for (const b of bots.values()) if (!b.parent) scene.add(b);
       sun.shadow.dispose();
       dispose(arms, renderer);
       dispose(scene, renderer);

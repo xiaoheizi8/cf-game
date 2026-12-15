@@ -1,5 +1,7 @@
 import * as T from "three";
 import { liftAt } from "./world.js";
+import { horizon } from "./horizon.js";
+import { palms } from "./scenery.js";
 import { PREP } from "./rules.js";
 
 const midnight = 0x102536,
@@ -57,42 +59,6 @@ function weathering(mesh, quality) {
     mat.aoMapIntensity = 0.48;
   }
 }
-function sky(scene, id) {
-  const night = id === 6,
-    sea = id === 7;
-  const mat = new T.ShaderMaterial({
-    side: T.BackSide,
-    depthWrite: false,
-    uniforms: {
-      time: { value: 0 },
-      alarm: { value: 0 },
-      top: { value: new T.Color(sea ? 0x082853 : night ? 0x100e35 : 0x533582) },
-      haze: {
-        value: new T.Color(sea ? 0x007e9a : night ? 0x677598 : 0xff9069),
-      },
-      sun: { value: new T.Color(night || sea ? 0x98edff : 0xffcd7c) },
-    },
-    vertexShader: `varying vec3 ray;void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `varying vec3 ray; uniform vec3 top,haze,sun;uniform float time,alarm;
- float hash(vec2 p){return fract(sin(dot(p,vec2(21.73,17.1)))*4193.73);}
- float noise(vec2 p){vec2 a=floor(p),b=smoothstep(0.,1.,fract(p));return mix(mix(hash(a),hash(a+vec2(1,0)),b.x),mix(hash(a+vec2(0,1)),hash(a+1.),b.x),b.y);}
- void main(){vec3 d=normalize(ray);float h=max(0.,d.y);
- vec2 p=d.xz/(.12+h)*2.7+vec2(time*.016,0.);
- float cloud=noise(p)*.56+noise(p*2.8)*.28+noise(p*6.)*.16;
- vec3 c=mix(haze,top,smoothstep(0.,.69,h));
- float a=distance(d,normalize(vec3(-.55,.45,-1.)));
- c+=sun*(.95*(1.-smoothstep(.075,.078,a))+.54*exp(-5.*a));
- c=mix(c,haze+sun*.18,smoothstep(.45,.87,cloud)*.62);
- c=mix(c,vec3(.41,.03,.085),alarm*.48);gl_FragColor=vec4(c,1.);
- #include <colorspace_fragment>
- }`,
-  });
-  const sky = new T.Mesh(new T.SphereGeometry(86, 32, 18), mat);
-  sky.frustumCulled = false;
-  sky.onBeforeRender = (_, s, c) => sky.position.copy(c.position);
-  scene.add(sky);
-  return mat.uniforms;
-}
 function signage(scene, text, x, y, z, wide, colour, rotation = 0) {
   const c = document.createElement("canvas");
   c.width = 1024;
@@ -119,10 +85,22 @@ function signage(scene, text, x, y, z, wide, colour, rotation = 0) {
 function water(scene, x, z, w, d, c) {
   const mat = new T.ShaderMaterial({
     uniforms: { t: { value: 0 }, tint: { value: new T.Color(c) } },
-    vertexShader: `varying vec2 v;void main(){v=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `uniform float t;uniform vec3 tint;varying vec2 v;
- void main(){float a=sin(v.x*4.+t+sin(v.y*5.-t))+sin(v.y*7.+t*2.+sin(v.x*3.+t));float q=sin(v.y*22.+a*3.);vec3 c=tint*(.65+.14*a)+vec3(.64,.9,1.)*(pow(abs(a)*.5,8.)*.55+pow(max(q,0.),12.)*.17);
- gl_FragColor=vec4(c,1.);
+    vertexShader: `varying vec3 world;
+    void main(){world=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);}`,
+    fragmentShader: `uniform float t;uniform vec3 tint;varying vec3 world;
+    void main(){
+      vec2 q=world.xz;
+      vec3 eye=normalize(cameraPosition-world);
+      float a=sin(q.x*3.+t+sin(q.y*5.-t))+sin(q.y*7.+t*2.+sin(q.x*3.+t));
+      float b=sin(q.y*24.+a*3.+t*.6);
+      vec3 normal=normalize(vec3(a*.086,1.,b*.068));
+      vec3 ray=reflect(-eye,normal);
+      float fresnel=pow(1.-clamp(dot(eye,normal),0.,1.),3.);
+      vec3 sky=mix(vec3(.9,.53,.41),vec3(.14,.25,.48),smoothstep(.0,.85,ray.y));
+      float glint=pow(max(0.,dot(ray,normalize(vec3(-.58,.41,-1.)))),48.);
+      vec3 c=mix(tint*(.52+.09*a),sky,.13+.67*fresnel);
+      c+=vec3(1.,.86,.68)*glint+vec3(.47,.92,1.)*(pow(abs(a)*.5,10.)*.41+pow(max(b,0.),14.)*.11);
+      gl_FragColor=vec4(c,1.);
  #include <colorspace_fragment>
  }`,
   });
@@ -145,22 +123,24 @@ export function district(scene, game, model) {
     t = m.tube,
     s = m.ball,
     lit = l.box;
-  const haze = hotel ? 0xe89897 : village ? 0x697695 : 0x29647e,
+  const haze = hotel ? 0xe39482 : village ? 0x6577a0 : 0x29647e,
     accent = hotel ? 0xff8664 : village ? 0xffae48 : turquoise,
     stone = hotel ? 0xdac5b6 : village ? 0x868997 : 0x809baa,
     floor = hotel ? 0xb99e94 : village ? 0x535c6c : 0x456076,
     trim = hotel ? 0x563549 : village ? 0x332f40 : 0x172d48;
-  scene.fog = new T.FogExp2(haze, village ? 0.026 : 0.017);
-  const skyTime = sky(scene, id),
+  scene.fog = new T.FogExp2(haze, village ? 0.021 : 0.013);
+  const skyTime = horizon(scene, id, Q),
     anim = [],
     liquid = [];
   const sun = scene.children.find((o) => o.isDirectionalLight);
   if (sun) {
     sun.color.set(hotel ? 0xffc495 : 0xa5d7ff);
-    sun.position.set(-20, 27, 10);
+    sun.position.set(-21, 25, -28);
     sun.shadow.camera.updateProjectionMatrix();
   }
   const ambient = scene.children.find((o) => o.isHemisphereLight);
+  if (ambient)
+    ambient.groundColor.set(hotel ? 0x886276 : village ? 0x48497b : 0x104064);
   if (ambient)
     ambient.color.set(hotel ? 0xffe0d6 : village ? 0xb9c5ff : 0x9bdaff);
   function add(obj, x, y, z) {
@@ -348,28 +328,13 @@ export function district(scene, game, model) {
       lit(i, 2.56, 30 * j, 0.36, 0.28, 0.4, gold);
     }
   }
-  const windy = model(),
+  const crowns = [],
+    windy = model(),
     leaf = windy.box;
   function tree(x, z, h) {
     t(x, h / 2, z, 0.19, h, 0x664439);
     if (hotel) {
-      for (let i = 0; i < 10; i++) {
-        const a = i * Math.PI * 0.2;
-        for (let j = 0; j < 5; j++) {
-          const r = 0.3 + j * 0.56;
-          leaf(
-            x + Math.sin(a) * r,
-            h + 0.46 * Math.sin(j * 0.9) - j * j * 0.037,
-            z + Math.cos(a) * r,
-            0.67 - j * 0.083,
-            0.095,
-            0.78,
-            i % 2 ? 0x21705a : 0x3c914f,
-            j * 0.27 - 0.3,
-            a,
-          );
-        }
-      }
+      crowns.push([x, z, h]);
     } else {
       for (let i = 0; i < 7; i++) {
         const a = i * 2.4;
@@ -405,9 +370,12 @@ export function district(scene, game, model) {
       if (hotel)
         for (let z = 0; z <= 15; z += 5) tree(j * 12, z, 5 + Math.cos(z));
     }
-    const branches = windy.build();
-    scene.add(branches);
-    anim.push((time) => (branches.position.x = 0.1 * Math.sin(time * 1.4)));
+    if (hotel) anim.push(palms(scene, crowns, Q));
+    else {
+      const branches = windy.build();
+      scene.add(branches);
+      anim.push((time) => (branches.position.x = 0.1 * Math.sin(time * 1.4)));
+    }
   }
   if (hotel) {
     liquid.push(
@@ -738,6 +706,31 @@ export function district(scene, game, model) {
       depthWrite: false,
     }),
   );
+  const drift = { value: 0 };
+  particles.material.onBeforeCompile = (shader) => {
+    shader.uniforms.drift = drift;
+    shader.vertexShader =
+      "uniform float drift;\n" +
+      shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        `
+     vec3 transformed=position;
+     transformed.y=mod(position.y+drift,19.)-2.;
+     transformed.x+=.3*sin(position.z+drift*.55);
+    `,
+      );
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <logdepthbuf_vertex>",
+      "gl_PointSize=clamp(gl_PointSize,1.,6.);\n#include <logdepthbuf_vertex>",
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <opaque_fragment>",
+      `
+      diffuseColor.a*=1.-smoothstep(.1,.5,length(gl_PointCoord-.5));
+      #include <opaque_fragment>
+    `,
+    );
+  };
   particles.frustumCulled = false;
   scene.add(particles);
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -747,17 +740,15 @@ export function district(scene, game, model) {
     const alert = bio && time % 21 < 4,
       storm = village && time % 17 < 0.23 && !reduced;
     skyTime.time.value = time;
-    skyTime.alarm.value = bio ? 1 : 0;
+    skyTime.alarm.value = bio ? (alert ? 1 : 0.45) : 0;
     emergency.color.set(bio ? 0xff3529 : accent);
     emergency.intensity = alert ? 72 + 64 * Math.sin(time * 6) : 32;
-    if (sun) sun.intensity = storm ? 4.8 : (hotel ? 1.3 : 0.7) + phase * 0.86;
-    if (ambient) ambient.intensity = alert ? 1.06 : 1.78;
+    if (sun) sun.intensity = storm ? 4.8 : (hotel ? 2.15 : 1.16) + phase * 0.65;
+    if (ambient) ambient.intensity = alert ? 1.26 : hotel ? 2.03 : 1.83;
     lights.material.color.set(alert ? 0xe85253 : 0xffffff);
     for (const fn of anim) fn(time);
     for (const u of liquid) u.value = time;
     particles.material.color.set(bio ? 0xb1ff73 : lab ? turquoise : white);
-    for (let i = 1; i < p.length; i += 3)
-      p[i] = ((((i * 0.726 + (village ? -9 : 0.9) * time) % 19) + 19) % 19) - 2;
-    points.attributes.position.needsUpdate = true;
+    drift.value = reduced ? 0 : (village ? -6 : 0.76) * time;
   };
 }

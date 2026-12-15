@@ -21,7 +21,7 @@ export function attachRooms(server) {
   function send(ws, msg) {
     if (ws.readyState === WebSocket.OPEN) {
       if (ws.bufferedAmount > 512000) return ws.terminate();
-      ws.send(JSON.stringify(msg));
+      ws.send(typeof msg === "string" ? msg : JSON.stringify(msg));
     }
   }
   function lobby(r) {
@@ -144,6 +144,7 @@ export function attachRooms(server) {
       const roster = new Map([...room.clients].map(([k, c]) => [k, c.profile]));
       if (room.fill) fillRoster(roster, room.size, room.tempo, room.level);
       room.match = new Infection(roster, room.map, Math.random, room.variant);
+      room.nextFrame = performance.now() + 40;
       for (const [uid, c] of room.clients)
         send(c.ws, { op: "start", state: room.match.snapshot(uid) });
     });
@@ -162,16 +163,35 @@ export function attachRooms(server) {
       } else lobby(room);
     });
   });
+  // Timer callbacks can arrive late on Windows. Advance against the monotonic
+  // clock and broadcast only the newest frame after a short scheduling stall.
   const timer = setInterval(() => {
+    const now = performance.now();
     for (const room of rooms.values()) {
       const match = room.match;
-      if (!match) continue;
-      match.step(0.02);
-      match.step(0.02);
+      if (!match || now < room.nextFrame) continue;
+      room.nextFrame = Math.max(room.nextFrame, now - 160);
+      do {
+        match.step(0.02);
+        match.step(0.02);
+        room.nextFrame += 40;
+      } while (room.nextFrame <= now && match.winner == null);
       if (match.winner != null) finish(room);
-      else for (const [id, c] of room.clients) send(c.ws, match.snapshot(id));
+      else
+        for (const [id, c] of room.clients) {
+          // Leave transient events queued when a slow connection is catching up.
+          if (c.ws.bufferedAmount > 512000) {
+            c.ws.terminate();
+            continue;
+          }
+          if (c.ws.bufferedAmount > 96000) continue;
+          send(
+            c.ws,
+            room.clients.size > 1 ? match.encode(id) : match.snapshot(id),
+          );
+        }
     }
-  }, 40);
+  }, 10);
   const heartbeat = setInterval(() => {
     for (const ws of wss.clients) {
       if (!ws.alive) ws.terminate();

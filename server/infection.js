@@ -368,7 +368,19 @@ export class Infection {
     this.frame = { clock: this.clock, count: units.length, units };
     return units;
   }
-  snapshot(id) {
+  // Only the receiver gets private stats. Encode each public player once per
+  // simulation tick, then substitute a single private entry for each socket.
+  encode(id) {
+    const units = this.publicUnits();
+    const shared = (this.frame.encoded ??= units.map((a) => JSON.stringify(a)));
+    const rows = shared.slice();
+    rows[units.findIndex((a) => a.id === id)] = JSON.stringify(
+      this.players.get(id).sim.me,
+    );
+    const envelope = JSON.stringify(this.snapshot(id, false));
+    return envelope.slice(0, -1) + ',"units":[' + rows.join(",") + "]}";
+  }
+  snapshot(id, includeUnits = true) {
     const { sim, events } = this.players.get(id);
     return {
       op: "state",
@@ -381,7 +393,9 @@ export class Infection {
       objective: this.progress.objective,
       options: this.progress.options(sim.me),
       attack: attack(sim.me, this.clock),
-      units: this.publicUnits().map((a) => (a.id === id ? sim.me : a)),
+      units: includeUnits
+        ? this.publicUnits().map((a) => (a.id === id ? sim.me : a))
+        : undefined,
       clock: this.clock,
       time: Math.max(0, END - this.clock),
       pack: sim.pack,

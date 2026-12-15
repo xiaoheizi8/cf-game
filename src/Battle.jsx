@@ -480,7 +480,8 @@ function Hud({ g, input }) {
 export default function Battle({ options, exit, save, replay, link }) {
   const canvas = useRef(),
     api = useRef({}),
-    [status, setStatus] = useState("play"),
+    [status, setStatus] = useState("loading"),
+    [stage, setStage] = useState(0),
     [, tick] = useState(0);
   useEffect(() => {
     const c = canvas.current,
@@ -495,34 +496,35 @@ export default function Battle({ options, exit, save, replay, link }) {
       input = {},
       stick = null,
       look = null;
-    const game = new Match({ ...options, touch }, (type, b) => {
-      tone(type, options.volume);
-      if (type === "wave") return;
-      if (type === "pierce") game.pierce = game.clock + 1.1;
-      feedback(game, type, b);
+    const game = new Match(
+      { ...options, touch, presentation: !!link },
+      (type, b) => {
+        tone(type, options.volume);
+        if (type === "wave") return;
+        if (type === "pierce") game.pierce = game.clock + 1.1;
+        feedback(game, type, b);
 
-      if (type === "hit" || type === "kill") game.hit = game.clock + 0.15;
-      if (type === "kill") {
-        game.killed = game.clock + 1.25;
-        game.victim = b.name;
-      }
-      if (type === "hurt") game.damage = game.clock + 0.22;
-      if (type === "end") {
-        game.mute?.();
-        paused = true;
-        setStatus("end");
-        save(b);
-        unlock();
-      }
-    });
+        if (type === "hit" || type === "kill") game.hit = game.clock + 0.15;
+        if (type === "kill") {
+          game.killed = game.clock + 1.25;
+          game.victim = b.name;
+        }
+        if (type === "hurt") game.damage = game.clock + 0.22;
+        if (type === "end") {
+          game.mute?.();
+          paused = true;
+          setStatus("end");
+          save(b);
+          unlock();
+        }
+      },
+    );
     if (link) game.room = link.code;
     const unbind = link ? bindRoom(link, game) : null;
-    try {
-      view = arena(c, game);
-    } catch (err) {
-      console.error(err);
-      setStatus("error");
-      return unbind;
+    let cancelled = false;
+    function phase(index) {
+      if (!cancelled) setStage(index);
+      return new Promise((resolve) => requestAnimationFrame(resolve));
     }
     const sound =
       options.volume && window.AudioContext
@@ -544,6 +546,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       if (document.pointerLockElement === c) document.exitPointerLock();
     }
     function pause() {
+      if (!view) return;
       game.bagOpen = false;
       if (paused || game.done) return;
       sound?.mute(true);
@@ -571,7 +574,7 @@ export default function Battle({ options, exit, save, replay, link }) {
     if (touch && options.gyro)
       on(window, "devicemotion", (e) => {
         const r = e.rotationRate;
-        if (paused || game.bagOpen || !r) return;
+        if (!view || paused || game.bagOpen || !r) return;
         const dt =
           clamp((e.interval || 16) / 1000, 0.004, 0.05) *
           (options.gyroSens || 1) *
@@ -581,6 +584,7 @@ export default function Battle({ options, exit, save, replay, link }) {
         rotate(-filter(r.alpha) * dt, filter(r.gamma) * sign * dt);
       });
     function action(k) {
+      if (!view) return;
       if (game.bagOpen) {
         if (/^(Digit|Numpad)[1-6]$/.test(k)) {
           if (!game.canPack) return;
@@ -629,6 +633,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       }
     });
     on(window, "keydown", (e) => {
+      if (!view) return;
       if (!paused && game.bagOpen) {
         e.preventDefault();
         if (!e.repeat) action(e.code);
@@ -645,14 +650,19 @@ export default function Battle({ options, exit, save, replay, link }) {
     });
     on(c, "contextmenu", (e) => e.preventDefault());
     on(c, "wheel", (e) => {
-      if (paused || game.bagOpen) return;
+      if (!view || paused || game.bagOpen) return;
       if (game.scoped) {
         if (game.canZoom) game.deepZoom = e.deltaY < 0;
       } else game.switch((game.slot + (e.deltaY > 0 ? 1 : 2)) % 3);
     });
     // Pointer events only report the first press and last release in a mouse chord.
     on(c, "mousedown", (e) => {
-      if (paused || game.bagOpen || e.sourceCapabilities?.firesTouchEvents)
+      if (
+        !view ||
+        paused ||
+        game.bagOpen ||
+        e.sourceCapabilities?.firesTouchEvents
+      )
         return;
       lock();
       if (e.button === 0) {
@@ -670,7 +680,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       if (e.button === 2) game.aim = false;
     });
     on(c, "pointerdown", (e) => {
-      if (paused || game.bagOpen || e.pointerType === "mouse") return;
+      if (!view || paused || game.bagOpen || e.pointerType === "mouse") return;
       e.preventDefault();
       c.setPointerCapture(e.pointerId);
       const custom = options.layout?.stick;
@@ -694,7 +704,7 @@ export default function Battle({ options, exit, save, replay, link }) {
         rotate(e.movementX, e.movementY);
     });
     on(c, "pointermove", (e) => {
-      if (paused || game.bagOpen || e.pointerType === "mouse") return;
+      if (!view || paused || game.bagOpen || e.pointerType === "mouse") return;
       if (e.pointerId === stick?.id) {
         input.x = clamp((e.clientX - stick.x) / 42, -1, 1);
         input.z = clamp((stick.y - e.clientY) / 42, -1, 1);
@@ -745,14 +755,32 @@ export default function Battle({ options, exit, save, replay, link }) {
     }
     game.waveTime = 2;
     lock();
-    loop(last);
+    arena(c, game, phase)
+      .then((ready) => {
+        if (cancelled) return ready.close();
+        view = ready;
+        if (game.done) return;
+        view.draw();
+        frame = requestAnimationFrame((now) => {
+          if (!paused && !game.done) setStatus("play");
+          last = now;
+          loop(now);
+        });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error(err);
+        unlock();
+        setStatus("error");
+      });
     return () => {
+      cancelled = true;
       unbind?.();
       cancelAnimationFrame(frame);
       events.forEach((f) => f());
       unlock();
       sound?.close();
-      view.close();
+      view?.close();
     };
   }, []);
   const { game: g, input, pause, resume, action, touch } = api.current;
@@ -869,7 +897,21 @@ export default function Battle({ options, exit, save, replay, link }) {
           )}
         </>
       )}
-      {status !== "play" && (
+      {status === "loading" && (
+        <div className="enterMap" role="status">
+          <div>
+            <small>
+              RIFTLINE　/　{link ? "多人生化" : modes[options.mode].title}
+            </small>
+            <strong>{maps[options.map]}</strong>
+            <i style={{ "--progress": [12, 38, 68, 90][stage] + "%" }} />
+            <span>
+              {["初始化画面", "构建场景", "载入角色", "预热光影"][stage]}
+            </span>
+          </div>
+        </div>
+      )}
+      {status !== "play" && status !== "loading" && (
         <div className="overlay">
           <section className="dialog">
             <small>

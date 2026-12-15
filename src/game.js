@@ -228,9 +228,10 @@ export class Match {
             [-20, 20],
           ]
         : starts.map((pair) => pair.map((n) => (n * this.radius) / 18));
-    this.guide =
-      opts.navigation ||
-      (this.world ? meshRoutes(this.world) : graph(this.boxes, this.radius));
+    this.guide = opts.presentation
+      ? null
+      : opts.navigation ||
+        (this.world ? meshRoutes(this.world) : graph(this.boxes, this.radius));
     this.bio = opts.mode === 2;
     this.ffa = opts.mode === 1;
     this.wave = 0;
