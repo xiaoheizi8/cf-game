@@ -1,5 +1,6 @@
 import * as T from "three";
 import { height, trace } from "./world.js";
+import { styleFor } from "./melee.js";
 import { hidden } from "./mutation.js";
 // All streaks, ricochets, material shards and transformation sparks share a single draw call.
 export function streaks(scene, game) {
@@ -143,7 +144,17 @@ export function streaks(scene, game) {
     for (const f of game.floaters || [])
       if (f.id > last) {
         last = f.id;
-        burst(t, f.x, f.y + 1.4, f.z, f.critical ? 0xff641e : 0x69fcff, 20);
+        const h = game.bladeHit;
+        const blade =
+          game.opts.bladeFx !== 0 && h?.id === game.gun.id && t - h.t < 0.1;
+        const tint = blade
+          ? h.chain === 3 || h.heavy
+            ? 0xffda78
+            : styleFor(h.id, game.me)[5]
+          : f.critical
+            ? 0xff641e
+            : 0x69fcff;
+        burst(t, f.x, f.y + 1.4, f.z, tint, blade && h.heavy ? 31 : 20);
       }
     const w = game.world;
     if (w && broken !== w.broken) {
@@ -170,6 +181,7 @@ export function streaks(scene, game) {
         a.flash !== p.flash &&
         !(game.bio && a.team) &&
         !a.hunter &&
+        !a.motion &&
         a !== game.me
       ) {
         const dx = Math.sin(a.yaw),

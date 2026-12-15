@@ -1,3 +1,4 @@
+import { cancelMelee } from "./slash.js";
 import { health, regen, rushCost } from "./balance.js";
 import { coolScale } from "./mutation.js";
 import { PREP, END, hunterLimit } from "./rules.js";
@@ -79,8 +80,7 @@ export function activate(g, reward = false) {
     skillAt: 0,
     awakening: g.clock + 1.4,
   });
-  g.charge = 0;
-  p.motion = null;
+  cancelMelee(g);
   g.reload = 0;
   g.cool = 0;
   g.aim = false;

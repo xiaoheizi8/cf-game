@@ -162,6 +162,7 @@ test("fission objective accepts both sides and one claimant, high-level infectio
   const ghost = m.players.get(0).sim,
     human = m.players.get(1).sim;
   ghost.fire();
+  ghost.control(0.2, {});
   assert.equal(m.progress.objective.hp, 550);
   a.x = 4;
   human.fire();
@@ -170,6 +171,7 @@ test("fission objective accepts both sides and one claimant, high-level infectio
   for (let i = 0; i < 11; i++) {
     ghost.cool = 0;
     ghost.fire();
+    ghost.control(0.2, {});
   }
   assert.equal(m.progress.objective.type, "chest");
   Object.assign(a, { x: 0, z: 1 });

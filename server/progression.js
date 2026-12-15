@@ -1,3 +1,4 @@
+import { cancelMelee } from "../src/slash.js";
 import { castCost, health, promote } from "../src/balance.js";
 import { PREP } from "../src/rules.js";
 import { clear, dist, free } from "../src/game.js";
@@ -90,8 +91,8 @@ export class Progression {
   }
   equip(sim) {
     const p = sim.me;
-    sim.reload = sim.charge = 0;
-    p.motion = null;
+    sim.reload = 0;
+    cancelMelee(sim);
     sim.slot = 0;
     sim.emit("primary");
     sim.aim = false;
@@ -102,6 +103,7 @@ export class Progression {
       t = this.room.clock;
     if (!this.options(p).includes(key)) return;
     if (p.prize) {
+      cancelMelee(sim);
       p.prize = false;
       if (p.team) {
         p.strain = key === "mist" ? 1 : 0;

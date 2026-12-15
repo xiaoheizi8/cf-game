@@ -73,6 +73,7 @@ export function bindRoom(link, game) {
   }
   game.changePack = (index) => {
     if (game.canPack && Number.isInteger(index) && game.packs[index]) {
+      tap = heavy = false;
       pack = index;
       chosen = 0;
       nextSend = 0;
@@ -87,6 +88,7 @@ export function bindRoom(link, game) {
   };
   game.switch = (s) => {
     if (!game.me.team && !game.me.hunter) {
+      if (chosen !== s) tap = heavy = false;
       chosen = s;
       game.slot = s;
       game.aim = false;

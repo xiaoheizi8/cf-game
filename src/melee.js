@@ -54,9 +54,17 @@ export function motionStats(w, a) {
   return timing;
 }
 
+// Light contact is a point on the motion, not an extra delay after recovery.
+export function contactDelay(w) {
+  return Math.min(0.18, w.delay * (w.id === 5 || w.id === 17 ? 0.23 : 0.275));
+}
+export const comboGap = 0.47;
+export const queueWindow = 0.115;
+export const sweeps = (id) => id === 10 || id === 14 || id === 16 || id === -2;
+
 // The room clock is the single timeline for both views. A heavy strike
 // replaces its wind-up on the simulation tick where damage resolves.
-export function swing(a, w, now, heavy = false, wind = false) {
+export function swing(a, w, now, heavy = false, wind = false, chain = 1) {
   const timing = motionStats(w, a);
   const side =
     heavy && !wind && a.motion?.wind ? a.motion.side : -(a.motion?.side || -1);
@@ -65,6 +73,9 @@ export function swing(a, w, now, heavy = false, wind = false) {
     start: now,
     duration: wind ? timing.windup : heavy ? timing.recovery : w.delay,
     side,
+    chain,
+    windup: heavy ? timing.windup : 0,
+    contact: heavy ? 0 : contactDelay(w),
     heavy,
     wind,
   };
@@ -81,27 +92,55 @@ export function meleePose(a, id, t, hand = 1) {
     v = Math.max(0, Math.min(1, v));
     return v * v * (3 - 2 * v);
   };
+  const finisher = m.chain === 3;
   const force =
-    (m.heavy ? 1.18 : 1) * (a.carrier || a.boss || a.hunts >= 4 ? 1.07 : 1);
-  const prep = m.wind ? smooth(u * 1.12) : m.heavy ? 1 - smooth(u / 0.22) : 0;
-  const stroke = m.wind ? 0 : smooth(u / (m.heavy ? 0.32 : 0.48));
-  const back = m.wind ? 0 : 1 - smooth((u - 0.42) / 0.58);
-  const cross = stroke * back * force;
-  const hit = Math.sin(stroke * Math.PI) * force;
-  const arc = cross - 0.45 * prep;
+    (m.heavy ? 1.18 : finisher ? 1.09 : 1) *
+    (a.carrier || a.boss || a.hunts >= 4 ? 1.07 : 1);
+  // Draw, accelerate to contact, then follow through. Both halves meet at
+  // the same pose when the server replaces the heavy wind-up with recovery.
+  const at = m.heavy ? 1 : (m.contact ?? m.duration * 0.25) / m.duration;
+  const rise = m.wind
+    ? smooth((u - 0.72) / 0.28)
+    : m.heavy
+      ? 1
+      : smooth((u / at - 0.22) / 0.78);
+  const after = m.wind ? 0 : m.heavy ? u : Math.max(0, (u - at) / (1 - at));
+  const prep = m.wind ? smooth(u / 0.72) : 0;
+  const pull = m.heavy
+    ? prep * (1 - rise)
+    : Math.sin(Math.PI * Math.min(1, u / at)) * 0.29 * (1 - rise);
+  const follow = smooth(after / (m.heavy ? 0.35 : 0.39));
+  const settle = 1 - smooth((after - 0.32) / 0.68);
+  const hit =
+    rise * (1 - smooth((after - (m.heavy ? 0.122 : 0.018)) / 0.34)) * force;
+  const cross = rise * (0.53 + 0.47 * follow) * settle * force;
+  const arc = cross - pull * 0.47;
   const flip = !paired(id) && m.side < 0 && id !== 15 ? -1 : 1;
+  const reverse = flip < 0 && width > 0.6;
+  const handTravel = reverse
+    ? (m.heavy
+        ? prep * (1 - rise) + rise * 0.53
+        : smooth(u / (at * 0.67)) * (1 - 0.47 * rise)) *
+      (1 - follow) *
+      settle *
+      force
+    : arc;
+  const trail = m.wind
+    ? 0
+    : (m.heavy ? 1 : rise) * (1 - smooth((after - 0.12) / 0.43));
   return {
-    x: -hand * width * arc * 0.43,
-    y: 0.16 * drop * flip * (prep - cross) + hit * 0.13,
-    z: 0.065 * prep - reach * (0.22 * hit + 0.08 * cross),
-    pitch: drop * flip * (0.48 * prep - 0.72 * cross) - 0.58 * hit,
-    yaw: hand * width * (arc * 0.8 - 0.17 * hit),
-    roll: hand * roll * flip * (0.46 * prep - cross),
-    twist: hand * width * (0.32 * prep - 0.48 * cross),
+    x: -hand * width * handTravel * 0.49,
+    y: 0.16 * drop * flip * (pull - cross) + hit * 0.147,
+    z: 0.065 * pull - reach * (0.22 * hit + 0.08 * cross),
+    pitch: drop * flip * (0.48 * pull - 0.72 * cross) - 0.57 * hit,
+    yaw: hand * width * (handTravel * 0.98 - 0.13 * hit),
+    roll: hand * roll * flip * (0.46 * pull - cross),
+    twist: hand * width * (0.32 * pull - 0.48 * handTravel),
     hit,
     prep,
-    tint,
+    tint: finisher ? 0xffda78 : tint,
     heavy: m.heavy,
-    trail: !m.wind && u < 0.67 ? Math.sin((u * Math.PI) / 0.67) : 0,
+    finisher,
+    trail,
   };
 }

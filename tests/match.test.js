@@ -33,10 +33,13 @@ test("equipped gear, reload, switch and melee range", () => {
     hp = enemy.hp;
   enemy.z = 10;
   m.fire();
+  m.control(m.gun.delay, {});
   assert.equal(enemy.hp, hp);
   m.cool = 0;
   enemy.z = 13;
   m.fire();
+  assert.equal(enemy.hp, hp);
+  m.control(0.18, {});
   assert.equal(m.me.k, 1);
 });
 test("team score, death, respawn and victory", () => {

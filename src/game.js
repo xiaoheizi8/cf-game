@@ -11,8 +11,9 @@ import {
 import { meshRoutes } from "./navigation.js";
 import { special, meteor, has } from "./mutation.js";
 import { fields, layout, newDrops } from "./maps.js";
-import { swing } from "./melee.js";
-import { PREP, pace, heavyStats, defaults } from "./rules.js";
+import { swing, contactDelay } from "./melee.js";
+import { beginSlash, advanceSlash, cancelMelee, inArc } from "./slash.js";
+import { PREP, pace, defaults } from "./rules.js";
 import { activate, cast, edge, strike, vitals, recordKill } from "./combat.js";
 export const modes = [
   {
@@ -335,6 +336,7 @@ export class Match {
       max: hp,
       crouch: false,
       motion: null,
+      clawAt: 0,
       boss,
       runner,
       armor: a.hunter ? 50 : 0,
@@ -353,7 +355,7 @@ export class Match {
     });
     a.slow = a.power = a.energy = 0;
     if (!a.id) {
-      this.charge = 0;
+      cancelMelee(this);
       this.packUntil = this.opts.online ? PREP : this.clock + (first ? 8 : 5);
       this.ammo = this.kit.map((w) => w.cap);
       this.reload = this.pitch = this.jump = this.vy = 0;
@@ -397,26 +399,14 @@ export class Match {
     this.ammo = this.kit.map((w) => w.cap);
     this.slot = 0;
     this.aim = false;
-    this.reload = this.charge = 0;
-    this.me.motion = null;
+    this.reload = 0;
+    cancelMelee(this);
     this.cool = 0.22;
     this.emit("switch");
     return true;
   }
   heavy() {
-    if (
-      this.gun.cap ||
-      this.me.dead ||
-      this.done ||
-      this.charge ||
-      this.cool > 0 ||
-      (this.opts.online && this.clock < PREP)
-    )
-      return false;
-    this.charge = heavyStats(this.gun).windup;
-    swing(this.me, this.gun, this.clock, true, true);
-    this.emit("wind");
-    return true;
+    return beginSlash(this, true);
   }
   get canScope() {
     return !!this.gun.optics && !this.me.dead && !this.done;
@@ -456,8 +446,7 @@ export class Match {
       this.slot !== s &&
       !(this.opts.online && this.me.team)
     ) {
-      this.charge = 0;
-      this.me.motion = null;
+      cancelMelee(this);
       this.slot = s;
       this.aim = false;
       this.reload = 0;
@@ -512,7 +501,10 @@ export class Match {
     const info = strike(a, b, n, this.clock, critical);
     if (b === this.me) this.emit("hurt", info);
     if (!b.hp) {
-      if (b === this.me) this.aim = false;
+      if (b === this.me) {
+        this.aim = false;
+        cancelMelee(this);
+      }
       b.d++;
       a.k++;
       recordKill(a, this.clock);
@@ -557,7 +549,8 @@ export class Match {
     };
     this.emit("end", this.done);
   }
-  fire(heavy = false) {
+  fire() {
+    if (!this.gun.cap) return beginSlash(this, false);
     if (
       this.charge ||
       (this.opts.online && this.clock < PREP) ||
@@ -569,27 +562,20 @@ export class Match {
       return;
     const w = this.gun,
       p = this.me;
-    if (w.cap && !this.ammo[this.slot]) return this.load();
-    if (!(p.energy > this.clock) && !has(p, "flux"))
-      this.ammo[this.slot] -= Number(!!w.cap);
-    const hit = heavy ? heavyStats(w).damage : w.damage;
+    if (!this.ammo[this.slot]) return this.load();
+    if (!(p.energy > this.clock) && !has(p, "flux")) this.ammo[this.slot]--;
+    const hit = w.damage;
     const boost = !this.opts.online && p.power > this.clock ? 1.5 : 1;
     p.veil = 0;
-    this.cool = heavy ? heavyStats(w).recovery : w.delay;
-    if (!w.cap) swing(p, w, this.clock, heavy);
+    this.cool = w.delay;
     if (!this.opts.online) this.packUntil = 0;
-    if (heavy) {
-      p.smash = this.clock + 0.36;
-      this.emit("smash");
-    }
     p.shield = 0;
-    if (p.hunter) p.slash = this.clock + 0.28;
     p.flash = this.clock + 0.1;
-    this.emit(w === barrett ? "nova" : w.cap ? "shot" : "slice");
+    this.emit(w === barrett ? "nova" : "shot");
     if (breakPane(this.world, p, this.pitch, w.range)) this.emit("glass");
     const line = [];
     let target,
-      near = w.range + (heavy ? 0.32 : 0),
+      near = w.range,
       head = false;
     for (const b of this.all) {
       if (b.dead || b.team === p.team || b.shield > 0) continue;
@@ -611,24 +597,18 @@ export class Match {
       )
         continue;
       if (
-        w.cap
-          ? side > 0.49 + d * (this.opts.touch ? 0.014 : 0.003) ||
-            y < 0 ||
-            y > 2.04
-          : side > d * 0.8
+        side > 0.49 + d * (this.opts.touch ? 0.014 : 0.003) ||
+        y < 0 ||
+        y > 2.04
       )
         continue;
       if (w === barrett) {
         line.push({ unit: b, d, critical: y > 1.68 });
         continue;
       }
-      if ([10, 14, 16].includes(w.id) || w === edge) {
-        this.hurt(p, b, Math.round(hit * boost));
-        continue;
-      }
       target = b;
       near = d;
-      head = y > 1.68 && !!w.cap;
+      head = y > 1.68;
     }
     const device = this.objective?.objective;
     if (device?.type === "device") {
@@ -646,11 +626,12 @@ export class Match {
         !line.some((b) => b.d < d) &&
         (d < 1 || dx * Math.sin(p.yaw) - dz * Math.cos(p.yaw) > 0) &&
         side < 1.05 &&
-        (!w.cap || (y > 0 && y < 2.65)) &&
+        y > 0 &&
+        y < 2.65 &&
         clear(p, device, this.boxes)
       ) {
         this.objective.hitDevice(this, hit);
-        if (w !== edge && ![10, 14, 16].includes(w.id)) return;
+        return;
       }
     }
     if (line.length) {
@@ -664,8 +645,8 @@ export class Match {
     }
     if (target) {
       const damage = Math.round(hit * boost);
-      if (w.id === 9 || (heavy && w.id === 15)) target.slow = this.clock + 1.5;
-      this.hurt(p, target, damage * (head ? 2 : 1), head, heavy ? "heavy" : "");
+      if (w.id === 9) target.slow = this.clock + 1.5;
+      this.hurt(p, target, damage * (head ? 2 : 1), head);
       if (w === meteor || w.id === 13) {
         target.burst = this.clock + 0.42;
         for (const b of this.all)
@@ -766,6 +747,13 @@ export class Match {
       (this.bio ? 1.42 + 0.3 * this.wave + 0.36 * lv : 2.85) *
       (a.runner ? 1.6 : a.boss ? 0.88 : 1) *
       Math.sqrt(tempo);
+    if (this.bio && a.clawAt && this.clock >= a.clawAt) {
+      a.clawAt = 0;
+      if (visible && d <= 1.79 && inArc(a, b, claw, false, a.yaw, 0)) {
+        a.flash = this.clock + 0.085;
+        this.hurt(a, b, (a.boss ? 24 : a.runner ? 7 : 9) + lv * 4);
+      }
+    }
     if (a.boss) {
       if (a.windup) {
         if (this.clock < a.windup) return;
@@ -776,7 +764,7 @@ export class Match {
         if (visible && d <= 4) this.hurt(a, b, 42 + lv * 6);
         return;
       }
-      if (d <= 3.6 && visible && !(a.nextBlast > this.clock)) {
+      if (!a.clawAt && d <= 3.6 && visible && !(a.nextBlast > this.clock)) {
         swing(a, claw, this.clock, true, true);
         a.windup = this.clock + a.motion.duration;
         this.emit("alarm");
@@ -829,19 +817,15 @@ export class Match {
     ) {
       a.wait = this.bio ? 0.83 : 0.43 + Math.random() * 0.35;
       a.shield = 0;
-      a.flash = this.clock + 0.085;
-      if (this.bio) swing(a, claw, this.clock);
       this.emit("enemy", a);
-      if (this.bio || Math.random() < (b.id ? 0.46 : 0.27 + 0.135 * lv))
-        this.hurt(
-          a,
-          b,
-          this.bio
-            ? (a.boss ? 24 : a.runner ? 7 : 9) + lv * 4
-            : b.id
-              ? 21
-              : 11 + lv * 4,
-        );
+      if (this.bio) {
+        swing(a, claw, this.clock);
+        a.clawAt = this.clock + contactDelay(claw);
+      } else {
+        a.flash = this.clock + 0.085;
+        if (Math.random() < (b.id ? 0.46 : 0.27 + 0.135 * lv))
+          this.hurt(a, b, b.id ? 21 : 11 + lv * 4);
+      }
     }
   }
   step(dt, input = {}) {
@@ -931,9 +915,7 @@ export class Match {
     }
     vitals(a, this.clock);
     this.collect();
-    if (this.charge > 0) {
-      this.charge = Math.max(0, this.charge - dt);
-      if (!this.charge) this.fire(true);
-    } else if (input.fire) this.fire();
+    if (!this.gun.cap) advanceSlash(this, dt, input, clear);
+    else if (input.fire) this.fire();
   }
 }

@@ -79,6 +79,9 @@ export function tone(name, enabled = true, voice = 0) {
   ctx ??= new AudioContext();
   if (ctx.state === "suspended") ctx.resume().catch(() => {});
   const [base, dur, vol] = {
+    bladeHit: [740, 0.086, 0.066],
+    heavyHit: [156, 0.18, 0.09],
+    triple: [1780, 0.17, 0.075],
     glass: [2180, 0.26, 0.11],
     awaken: [1450, 0.75, 0.12],
     pulse: [245, 0.45, 0.13],
@@ -290,6 +293,55 @@ function Scope({ g }) {
     </div>
   );
 }
+function BladeStatus({ g, w }) {
+  const p = g.me,
+    t = g.clock,
+    hit = g.bladeHit;
+  const active = hit?.id === w.id && t >= hit.t && t - hit.t < 0.64 && !p.dead;
+  const wind = g.charge > 0;
+  const stats = heavyStats(w);
+  const delay = p.motion?.heavy ? stats.recovery : w.delay;
+  const progress = wind ? 1 - g.charge / stats.windup : 1 - g.cool / delay;
+  const ready = !wind && !g.cool;
+  let label = "就绪";
+  if (p.dead) label = p.out ? "已退场" : "等待复活";
+  else if (g.opts.online && t < PREP) label = "准备阶段";
+  else if (wind) label = "蓄力";
+  else if (!ready) {
+    const m = p.motion;
+    if (!m || m.id !== w.id) label = "准备";
+    else label = t < m.start + m.contact ? "出招" : "收招";
+  }
+  return (
+    <>
+      <span className={"bladeState" + (wind ? " charging" : "")}>
+        {label}
+        {!ready &&
+          !p.dead &&
+          " " + (Math.ceil((g.charge || g.cool) * 10) / 10).toFixed(1) + "s"}
+        <i style={{ transform: "scaleX(" + clamp(progress, 0, 1) + ")" }} />
+      </span>
+      {active && (
+        <span
+          key={hit.t}
+          className={
+            "bladeConfirm" +
+            (hit.heavy || hit.chain === 3 ? " strongContact" : "")
+          }
+        >
+          {hit.chain === 3
+            ? "三连斩"
+            : hit.chain === 2
+              ? "二连斩"
+              : hit.heavy
+                ? "重刀命中"
+                : "轻刀命中"}
+          {hit.count > 1 && " · 横扫 ×" + hit.count}
+        </span>
+      )}
+    </>
+  );
+}
 function Hud({ g, input }) {
   const p = g.me,
     w = g.gun,
@@ -410,8 +462,13 @@ function Hud({ g, input }) {
         <strong>
           {w.name} · {w.cap ? w.code : styleFor(w.id, p)[0]}
         </strong>
-        <b>{w.cap ? g.ammo[g.slot] : "∞"}</b>{" "}
-        {w.cap ? "/ " + w.cap : g.opts.touch ? "近战" : "右键重刀"}
+        {w.cap ? (
+          <>
+            <b>{g.ammo[g.slot]}</b> / {w.cap}
+          </>
+        ) : (
+          <BladeStatus g={g} w={w} />
+        )}
       </div>
       {!p.dead && (
         <>
@@ -513,6 +570,18 @@ export default function Battle({ options, exit, save, replay, link }) {
     const game = new Match(
       { ...options, touch, presentation: !!link },
       (type, b) => {
+        if (["switch", "infect", "awaken", "return", "primary"].includes(type))
+          game.bladeHit = null;
+        if (type === "bladeHit") {
+          game.bladeHit = { ...b, t: game.clock };
+          if (b.first)
+            tone(
+              b.chain === 3 ? "triple" : b.heavy ? "heavyHit" : type,
+              options.volume,
+              b.id,
+            );
+          return;
+        }
         if (type === "wave") return tone(type, options.volume);
         if (type === "kill") award(game, b);
         if (type === "hurt" && b?.hp === 0) game.lastNemesis = b.attacker;
@@ -717,13 +786,16 @@ export default function Battle({ options, exit, save, replay, link }) {
       }
       if (e.button === 2) {
         if (game.canScope) game.aim = true;
-        else if (!game.gun.cap) game.heavy();
+        else if (!game.gun.cap) {
+          input.alt = true;
+          game.heavy();
+        }
       }
     });
     on(window, "mouseup", (e) => {
       if (e.sourceCapabilities?.firesTouchEvents) return;
       if (e.button === 0) input.fire = false;
-      if (e.button === 2) game.aim = false;
+      if (e.button === 2) input.alt = game.aim = false;
     });
     on(c, "pointerdown", (e) => {
       if (!view || paused || game.bagOpen || e.pointerType === "mouse") return;
@@ -796,6 +868,7 @@ export default function Battle({ options, exit, save, replay, link }) {
         crouch: k("KeyC") || input.crouch || 0,
         jump: k("Space") || input.jump,
         fire: input.fire,
+        alt: !game.gun.cap && !!(k("KeyV") || input.alt),
       };
       const elapsed = dt;
       while (dt > 0) {
@@ -804,6 +877,10 @@ export default function Battle({ options, exit, save, replay, link }) {
         game.step(step, state);
         if (game.wave !== wave) game.waveTime = game.clock + 2;
         dt -= step;
+      }
+      if (game.me.dead || game.gun.cap) {
+        input.alt = false;
+        keys.KeyV = 0;
       }
       if (game.me.dead && touch) {
         input.fire = false;
@@ -856,7 +933,9 @@ export default function Battle({ options, exit, save, replay, link }) {
       e.currentTarget.setPointerCapture(e.pointerId);
       input[k] = true;
       if (k === "fire") g.fire();
+      if (k === "alt") g.heavy();
     },
+    onPointerCancel: () => (input[k] = false),
     onLostPointerCapture: () => (input[k] = false),
     onPointerUp: () => (input[k] = false),
   });
@@ -916,13 +995,14 @@ export default function Battle({ options, exit, save, replay, link }) {
                 style={controlStyle(options, "fire")}
                 {...press("fire")}
               >
-                <Crosshair size={34} />
+                {g.gun.cap ? (
+                  <Crosshair size={34} />
+                ) : (
+                  <span className="lightHit">轻刀</span>
+                )}
               </button>
               {!g.gun.cap && (
-                <button
-                  className="strongHit"
-                  onPointerDown={() => action("KeyV")}
-                >
+                <button className="strongHit" {...press("alt")}>
                   重刀
                 </button>
               )}
@@ -1041,11 +1121,11 @@ export default function Battle({ options, exit, save, replay, link }) {
                 {link &&
                   "联机对局不会暂停。人类靠近菱形补给箱即可拾取，感染者使用裂变爪。"}
                 C 按住下蹲，I 检视，X 跳过回放或切换观战。B 打开背包，按 1–6
-                选择，右键或 V 使用重刀。巴雷特开镜后用 Z
+                选择。近战时左键轻刀，右键或 V 重刀，长按连击。巴雷特开镜后用 Z
                 或滚轮变倍，手机点倍率键。
                 <br />
                 {touch
-                  ? "左侧滑动移动，右侧滑动转向。长按准星攻击。"
+                  ? "左侧滑动移动，右侧滑动转向。长按准星攻击，轻刀和重刀都可长按。"
                   : "WASD 移动，Shift 冲刺，空格跳跃，鼠标左键攻击，狙击右键开镜，R 换弹，数字键 1–3 切换武器。未锁定鼠标时可按住鼠标拖动转向。"}
               </p>
             )}

@@ -296,7 +296,7 @@ export function direct(c, match, dt) {
         : melee
           ? 0.4
           : 0.14 + Math.random() * 0.13);
-  if (fire && melee && d < 1.95 && Math.random() < 0.23) sim.heavy();
+  if (fire && melee && d < 1.95 && Math.random() < 0.23) c.heavy = true;
   const ease = 1 - Math.exp(-dt * (melee ? 16 : 12));
   if (brain.rest > t && !seen) dx = dz = 0;
   brain.dx = (brain.dx || 0) + (dx - (brain.dx || 0)) * ease;

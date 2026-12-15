@@ -1,3 +1,4 @@
+import { cancelMelee } from "../src/slash.js";
 import { combatScale, promote, profiles } from "../src/balance.js";
 import { updateWorld } from "../src/world.js";
 import { Progression, notify, grow } from "./progression.js";
@@ -42,7 +43,10 @@ export class Infection {
         },
         (type, obj) => {
           if (!profile.bot && events.length < 20)
-            events.push([type, type === "rush" ? obj : null]);
+            events.push([
+              type,
+              type === "rush" || type === "bladeHit" ? obj : null,
+            ]);
         },
       );
       navigation = sim.guide;
@@ -84,6 +88,7 @@ export class Infection {
       pitch: number(m.pitch, 1.15),
       aim: !!m.aim,
       fire: !!m.fire,
+      alt: !!m.alt,
       run: !!m.run,
       jump: !!m.jump,
     };
@@ -151,7 +156,7 @@ export class Infection {
       slow: 0,
       picked: 0,
     });
-    sim.charge = 0;
+    cancelMelee(sim);
     sim.aim = false;
     sim.reload = 0;
     sim.cool = 1.4;
@@ -238,8 +243,7 @@ export class Infection {
       a.stacks = Math.min(30, a.stacks + 5);
       b.out = kind !== "pulse" && !ap.sim.gun.cap;
       b.dead = b.out ? 9999 : 3;
-      b.motion = null;
-      this.players.get(b.id).sim.charge = 0;
+      cancelMelee(bp.sim);
       b.veil = b.rush = b.frenzy = 0;
       this.progress.remains.push({
         id: b.id,
@@ -320,17 +324,21 @@ export class Infection {
       if (active && this.started) {
         if (c.pick) this.progress.choose(sim, c.pick);
         if (c.advanced) this.progress.cast(sim);
-        if (c.heavy) sim.heavy();
         if (c.transform) sim.transform();
         else if (c.skill) sim.ability();
       }
       c.pick = null;
-      c.heavy = c.skill = c.transform = c.advanced = false;
-      const fire = active && this.started && (input.fire || c.tap);
-      c.tap = false;
-      sim.control(dt, { ...(active ? input : {}), fire });
+      const armed = active && this.started;
+      sim.control(dt, {
+        ...(active ? input : {}),
+        fire: armed && (input.fire || c.tap),
+        alt: armed && input.alt,
+        tap: armed && c.tap,
+        pressHeavy: armed && c.heavy,
+      });
+      c.tap = c.heavy = c.skill = c.transform = c.advanced = false;
       p.jump = sim.jump;
-      if (fire && sim.cool === sim.gun.delay) p.flash = this.clock + 0.1;
+
       if (this.winner != null) break;
     }
     this.check();

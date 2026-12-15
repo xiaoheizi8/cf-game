@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { gear, claw } from "./game";
 import { edge } from "./combat";
 import { strains, talents } from "./mutation";
-import { styleFor, motionStats } from "./melee";
+import { styleFor, motionStats, contactDelay } from "./melee";
 
 import { rehearsal } from "./view";
 
@@ -73,7 +73,11 @@ export default function Rehearsal({ id, skin, close }) {
                   "s　恢复 " +
                   recovery.toFixed(2) +
                   "s"
-                : "间隔 " + w.delay + "s"}
+                : "触及 " +
+                  contactDelay(w).toFixed(2) +
+                  "s　间隔 " +
+                  w.delay +
+                  "s"}
             </small>
           </div>
           <span>拖动旋转</span>

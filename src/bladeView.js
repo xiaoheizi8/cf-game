@@ -44,11 +44,16 @@ export function bladeView(scene, side, fx) {
   scene.add(ribbon);
   const sample = new T.Object3D(),
     point = new T.Vector3();
-  return (model, w, p, t, offset, bob, sway, drawIn) => {
+  return (model, w, p, t, offset, bob, sway, drawIn, impact) => {
     ribbon.visible = false;
     if (!model) return;
     const pose = meleePose(p, w.id, t, side);
     place(model, w.id, side, pose, offset, bob, sway);
+    if (fx && pose && impact?.id === w.id && impact.t >= p.motion.start) {
+      const kick = Math.max(0, 1 - Math.abs(t - impact.t) / 0.105) ** 2;
+      model.position.z += kick * (impact.heavy ? 0.062 : 0.034);
+      model.rotation.z += side * kick * 0.075;
+    }
     model.position.y -= drawIn * 0.21;
     model.rotation.z += side * drawIn * 0.55;
     model.material.emissive
@@ -72,21 +77,48 @@ export function bladeView(scene, side, fx) {
       "-1": 0.47,
       "-2": 0.69,
     }[w.id];
-    const span = Math.min(t - p.motion.start, p.motion.duration * 0.33, 0.19);
+    // Sample through the wind-up boundary so the first frame of a heavy
+    // impact already has a continuous arc.
+    const m = p.motion;
+    const span = Math.min(
+      t - m.start + (m.windup || 0),
+      m.duration * 0.33,
+      0.19,
+    );
+    const previous =
+      t - span < m.start
+        ? {
+            ...p,
+            motion: {
+              ...m,
+              wind: true,
+              start: m.start - m.windup,
+              duration: m.windup,
+            },
+          }
+        : p;
     for (let i = 0; i <= n; i++) {
       const u = i / n;
       place(
         sample,
         w.id,
         side,
-        meleePose(p, w.id, t - u * span, side),
+        meleePose(
+          t - u * span < m.start ? previous : p,
+          w.id,
+          t - u * span,
+          side,
+        ),
         offset,
         bob,
         sway,
       );
       for (let j = 0; j < 2; j++) {
         const k = i * 2 + j,
-          width = (pose.heavy ? 0.36 : 0.25) * (fx === 2 ? 1.35 : 1);
+          width = Math.min(
+            length * 0.93,
+            (pose.heavy ? 0.36 : 0.25) * (fx === 2 ? 1.35 : 1),
+          );
         point
           .set(0, 0, -length + j * width * (1 - u))
           .applyQuaternion(sample.quaternion)

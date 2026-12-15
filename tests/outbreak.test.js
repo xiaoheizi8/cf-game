@@ -70,6 +70,8 @@ test("new loadout supports chaining, slow and multi-target melee", () => {
   m.switch(2);
   m.cool = 0;
   m.fire();
+  assert.equal(m.me.k, 0);
+  m.control(0.18, {});
   assert.equal(m.me.k, 1);
   assert.equal(b.hp, 4);
 });
@@ -85,10 +87,14 @@ test("one initial carrier, conversion, claw-only role and team win", () => {
   Object.assign(b, { x: 0, z: 11 });
   m.input(0, { fire: true, yaw: 0 });
   m.step(0.02);
+  assert.equal(b.hp, 100);
+  advance(m, 0.2);
   assert.equal(b.hp, 50);
   advance(m, 1);
   m.input(0, { tap: true, yaw: 0 });
   m.step(0.02);
+  assert.equal(b.team, 0);
+  advance(m, 0.2);
   assert.equal(b.team, 1);
   assert.equal(m.players.get(1).sim.gun, claw);
   assert.equal(m.winner, undefined);

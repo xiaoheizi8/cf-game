@@ -2060,7 +2060,17 @@ export async function arena(canvas, game, phase) {
       (stride.air ? 0.014 : 0);
     const offset = Math.min(1, eye.aspect / 0.98);
     blades.forEach((drawBlade, i) =>
-      drawBlade(!w.cap && parts[i], w, p, t, offset, bob, sway, drawIn),
+      drawBlade(
+        !w.cap && parts[i],
+        w,
+        p,
+        t,
+        offset,
+        bob,
+        sway,
+        drawIn,
+        gentle || game.echo?.clip ? null : game.bladeHit,
+      ),
     );
     flash.visible = false;
     const inspect =
