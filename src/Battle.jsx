@@ -1,3 +1,4 @@
+import { styleFor } from "./melee.js";
 import { disabled } from "./world.js";
 import { controlStyle } from "./Controls";
 import { soundscape } from "./sound";
@@ -14,11 +15,63 @@ import { CombatHud, Vital, Skills, feedback } from "./CombatHud";
 import { roleName } from "./combat";
 import { MutationHud, Draft } from "./MutationHud";
 import { hidden, fogged, has } from "./mutation";
-import { PREP, heavyStats } from "./rules";
+import { PREP, heavyStats, qualities } from "./rules";
 import { bindRoom } from "./client";
-import { barrett, Match, clamp, modes, maps, supplies } from "./game";
+import { gear, barrett, Match, clamp, modes, maps, supplies } from "./game";
 import { arena } from "./view";
 let ctx;
+function PackPicker({ g, action }) {
+  const locked = !g.canPack;
+  const hint =
+    g.me.hunter || g.me.team
+      ? "当前角色使用专属装备"
+      : g.opts.online
+        ? "准备阶段结束，背包已锁定"
+        : g.bio
+          ? "本波背包已锁定"
+          : "背包已锁定，下次出生时可换包";
+  return (
+    <div className="packVeil" onContextMenu={(e) => e.preventDefault()}>
+      <section role="dialog" aria-label="切换背包" className="packPanel">
+        <header>
+          <strong>切换背包</strong>
+          <span>
+            {locked ? hint : "剩余 " + Math.ceil(g.packUntil - g.clock) + " 秒"}
+          </span>
+          <button onClick={() => action("KeyB")} aria-label="关闭背包">
+            ×
+          </button>
+        </header>
+        <div className="packGrid">
+          {g.packs.map((kit, i) => {
+            const [main, side, blade] = kit.map((id) => gear[id]);
+            return (
+              <button
+                key={i}
+                aria-pressed={i === g.pack}
+                disabled={locked}
+                onClick={() => action("Digit" + (i + 1))}
+              >
+                <div>
+                  <kbd>{i + 1}</kbd>
+                  <span>{i === g.pack ? "当前装备" : main.type}</span>
+                  <code>{main.code}</code>
+                </div>
+                <strong>{main.name}</strong>
+                <small>副武器　{side.name}</small>
+                <small>近　战　{blade.name}</small>
+              </button>
+            );
+          })}
+        </div>
+        <footer>
+          {g.opts.touch ? "点选背包" : "数字键 1–6 选包　·　B / Esc 返回"}
+          　·　装备可在大厅仓库中修改
+        </footer>
+      </section>
+    </div>
+  );
+}
 export function tone(name, enabled = true) {
   if (!enabled || !window.AudioContext) return;
   ctx ??= new AudioContext();
@@ -245,7 +298,7 @@ function Hud({ g, input }) {
       {net && g.changed > t && <div key={g.changed} className="mutating" />}
       <div className="telemetry">
         {g.world ? "高度 " + (p.y || 0).toFixed(1) + " m　" : ""}
-        {g.fps ? g.fps + " FPS" : ""}
+        {qualities[g.opts.quality]}　{g.fps ? g.fps + " FPS" : ""}
       </div>
       {g.scoped && <Scope g={g} />}
       <Radar game={g} />
@@ -336,10 +389,12 @@ function Hud({ g, input }) {
           />
         </div>
       )}
-      {p.smash > t && <div key={p.smash} className="sweep smash" />}
+      {g.opts.bladeFx === 2 && p.smash > t && (
+        <div key={p.smash} className="sweep smash" />
+      )}
       <div className="ammo">
         <strong>
-          {w.name} · {w.code}
+          {w.name} · {w.cap ? w.code : styleFor(w.id, p)[0]}
         </strong>
         <b>{w.cap ? g.ammo[g.slot] : "∞"}</b>{" "}
         {w.cap ? "/ " + w.cap : g.opts.touch ? "近战" : "右键重刀"}
@@ -416,7 +471,7 @@ function Hud({ g, input }) {
       {!g.opts.touch && t < (g.bio ? 5 : 9) && (
         <div className="hint">
           WASD 移动　空格 跳跃　左键 攻击　右键 狙击开镜或重刀　R 换弹　1–3
-          切换　Tab 战绩　Esc {net ? "菜单" : "暂停"}
+          切换　B 背包　Tab 战绩　Esc {net ? "菜单" : "暂停"}
         </div>
       )}
     </div>
@@ -489,6 +544,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       if (document.pointerLockElement === c) document.exitPointerLock();
     }
     function pause() {
+      game.bagOpen = false;
       if (paused || game.done) return;
       sound?.mute(true);
       paused = true;
@@ -515,7 +571,7 @@ export default function Battle({ options, exit, save, replay, link }) {
     if (touch && options.gyro)
       on(window, "devicemotion", (e) => {
         const r = e.rotationRate;
-        if (paused || !r) return;
+        if (paused || game.bagOpen || !r) return;
         const dt =
           clamp((e.interval || 16) / 1000, 0.004, 0.05) *
           (options.gyroSens || 1) *
@@ -525,11 +581,33 @@ export default function Battle({ options, exit, save, replay, link }) {
         rotate(-filter(r.alpha) * dt, filter(r.gamma) * sign * dt);
       });
     function action(k) {
+      if (game.bagOpen) {
+        if (/^(Digit|Numpad)[1-6]$/.test(k)) {
+          if (!game.canPack) return;
+          game.changePack(Number(k.at(-1)) - 1);
+        } else if (k !== "KeyB" && k !== "Escape") return;
+        game.bagOpen = false;
+        lock();
+        tick((x) => x + 1);
+        return;
+      }
+      if (k === "KeyB") {
+        game.bagOpen = true;
+        keys = {};
+        for (const key in input) input[key] = 0;
+        game.aim = false;
+        game.idle?.();
+        stick = look = null;
+        locked = false;
+        unlock();
+        tick((x) => x + 1);
+        return;
+      }
       if (k === "KeyG") game.advanced?.();
       if (/^Digit[456]$/.test(k))
         game.choose?.(game.options?.[Number(k[5]) - 4]);
       if (k === "KeyZ") game.toggleZoom();
-      if (k === "KeyB") game.changePack((game.pack + 1) % game.packs.length);
+
       if (k === "KeyV") game.heavy();
       if (k === "KeyF") game.transform();
       if (k === "KeyE") game.ability();
@@ -551,6 +629,11 @@ export default function Battle({ options, exit, save, replay, link }) {
       }
     });
     on(window, "keydown", (e) => {
+      if (!paused && game.bagOpen) {
+        e.preventDefault();
+        if (!e.repeat) action(e.code);
+        return;
+      }
       if (e.code === "Escape" || e.code === "KeyP") return pause();
       if (paused) return;
       if (["Tab", "Space"].includes(e.code)) e.preventDefault();
@@ -562,14 +645,15 @@ export default function Battle({ options, exit, save, replay, link }) {
     });
     on(c, "contextmenu", (e) => e.preventDefault());
     on(c, "wheel", (e) => {
-      if (paused) return;
+      if (paused || game.bagOpen) return;
       if (game.scoped) {
         if (game.canZoom) game.deepZoom = e.deltaY < 0;
       } else game.switch((game.slot + (e.deltaY > 0 ? 1 : 2)) % 3);
     });
     // Pointer events only report the first press and last release in a mouse chord.
     on(c, "mousedown", (e) => {
-      if (paused || e.sourceCapabilities?.firesTouchEvents) return;
+      if (paused || game.bagOpen || e.sourceCapabilities?.firesTouchEvents)
+        return;
       lock();
       if (e.button === 0) {
         input.fire = true;
@@ -586,7 +670,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       if (e.button === 2) game.aim = false;
     });
     on(c, "pointerdown", (e) => {
-      if (paused || e.pointerType === "mouse") return;
+      if (paused || game.bagOpen || e.pointerType === "mouse") return;
       e.preventDefault();
       c.setPointerCapture(e.pointerId);
       const custom = options.layout?.stick;
@@ -602,11 +686,15 @@ export default function Battle({ options, exit, save, replay, link }) {
       else look = { id: e.pointerId, x: e.clientX, y: e.clientY };
     });
     on(document, "mousemove", (e) => {
-      if (!paused && (locked || (e.target === c && e.buttons && !touch)))
+      if (
+        !paused &&
+        !game.bagOpen &&
+        (locked || (e.target === c && e.buttons && !touch))
+      )
         rotate(e.movementX, e.movementY);
     });
     on(c, "pointermove", (e) => {
-      if (paused || e.pointerType === "mouse") return;
+      if (paused || game.bagOpen || e.pointerType === "mouse") return;
       if (e.pointerId === stick?.id) {
         input.x = clamp((e.clientX - stick.x) / 42, -1, 1);
         input.z = clamp((stick.y - e.clientY) / 42, -1, 1);
@@ -686,10 +774,15 @@ export default function Battle({ options, exit, save, replay, link }) {
           <Hud g={g} input={input} />
           <Skills g={g} />
           <Draft g={g} />
+          {g.bagOpen && <PackPicker g={g} action={action} />}
           {g.canPack && (
             <button className="swapBag" onClick={() => action("KeyB")}>
-              {!touch && <kbd>B</kbd>}背包 {g.pack + 1}　⇄　
-              {Math.ceil(g.packUntil - g.clock)}s
+              {!touch && <kbd>B</kbd>}
+              <span>
+                背包 {g.pack + 1}
+                {!touch && " · 按 1–6 选择"}
+              </span>
+              <time>{Math.ceil(g.packUntil - g.clock)}s</time>
             </button>
           )}
           <button
@@ -828,7 +921,7 @@ export default function Battle({ options, exit, save, replay, link }) {
                 )}
                 {link &&
                   "联机对局不会暂停。人类靠近菱形补给箱即可拾取，感染者使用裂变爪。"}
-                B 切换背包，右键或 V 使用重刀。巴雷特开镜后用 Z
+                B 打开背包，按 1–6 选择，右键或 V 使用重刀。巴雷特开镜后用 Z
                 或滚轮变倍，手机点倍率键。
                 <br />
                 {touch

@@ -107,7 +107,9 @@ export function CombatHud({ g }) {
           </strong>
         </div>
       )}
-      {p.slash > t && <div key={p.slash} className="sweep" />}
+      {g.opts.bladeFx === 2 && p.slash > t && (
+        <div key={p.slash} className="sweep" />
+      )}
       {loss?.until > t && (
         <>
           {loss.angle != null && (

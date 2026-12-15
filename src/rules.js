@@ -1,3 +1,4 @@
+export const qualities = ["流畅", "高清", "超清"];
 export const PREP = 20;
 export const SURVIVAL = 100;
 export const END = PREP + SURVIVAL;
@@ -11,6 +12,7 @@ export const defaults = [
   [8, 9, 10],
   [12, 4, 15],
   [13, 9, 14],
+  [11, 4, 16],
 ];
 export const heavyStats = (w) => ({
   damage: Math.round(w.damage * 1.85),

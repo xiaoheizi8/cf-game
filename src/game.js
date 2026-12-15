@@ -11,6 +11,7 @@ import {
 import { meshRoutes } from "./navigation.js";
 import { special, meteor, has } from "./mutation.js";
 import { fields, layout, newDrops } from "./maps.js";
+import { swing } from "./melee.js";
 import { PREP, pace, heavyStats, defaults } from "./rules.js";
 import { activate, cast, edge, strike, vitals, recordKill } from "./combat.js";
 export const modes = [
@@ -125,6 +126,7 @@ export const initial = {
   records: [],
   xp: 0,
   quality: 1,
+  bladeFx: 1,
 };
 export const clamp = (x, a, b) => Math.max(a, Math.min(x, b));
 export const dist = (a, b) =>
@@ -330,6 +332,7 @@ export class Match {
       air: false,
       jump: 0,
       max: hp,
+      motion: null,
       boss,
       runner,
       armor: a.hunter ? 50 : 0,
@@ -391,6 +394,7 @@ export class Match {
     this.slot = 0;
     this.aim = false;
     this.reload = this.charge = 0;
+    this.me.motion = null;
     this.cool = 0.22;
     this.emit("switch");
     return true;
@@ -406,6 +410,7 @@ export class Match {
     )
       return false;
     this.charge = heavyStats(this.gun).windup;
+    swing(this.me, this.gun, this.clock, true, true);
     this.emit("wind");
     return true;
   }
@@ -448,6 +453,7 @@ export class Match {
       !(this.opts.online && this.me.team)
     ) {
       this.charge = 0;
+      this.me.motion = null;
       this.slot = s;
       this.aim = false;
       this.reload = 0;
@@ -562,6 +568,7 @@ export class Match {
     const boost = !this.opts.online && p.power > this.clock ? 1.5 : 1;
     p.veil = 0;
     this.cool = heavy ? heavyStats(w).recovery : w.delay;
+    if (!w.cap) swing(p, w, this.clock, heavy);
     if (!this.opts.online) this.packUntil = 0;
     if (heavy) {
       p.smash = this.clock + 0.36;
@@ -753,13 +760,15 @@ export class Match {
       if (a.windup) {
         if (this.clock < a.windup) return;
         a.windup = 0;
+        swing(a, claw, this.clock, true);
         a.blast = this.clock + 0.55;
         a.nextBlast = this.clock + 5;
         if (visible && d <= 4) this.hurt(a, b, 42 + lv * 6);
         return;
       }
       if (d <= 3.6 && visible && !(a.nextBlast > this.clock)) {
-        a.windup = this.clock + 1.2;
+        swing(a, claw, this.clock, true, true);
+        a.windup = this.clock + a.motion.duration;
         this.emit("alarm");
         return;
       }
@@ -805,6 +814,7 @@ export class Match {
       a.wait = this.bio ? 0.83 : 0.43 + Math.random() * 0.35;
       a.shield = 0;
       a.flash = this.clock + 0.085;
+      if (this.bio) swing(a, claw, this.clock);
       this.emit("enemy", a);
       if (this.bio || Math.random() < (b.id ? 0.46 : 0.27 + 0.135 * lv))
         this.hurt(

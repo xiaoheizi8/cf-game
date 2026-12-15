@@ -83,7 +83,7 @@ export function bindRoom(link, game) {
     }
   }
   game.changePack = (index) => {
-    if (game.canPack) {
+    if (game.canPack && Number.isInteger(index) && game.packs[index]) {
       pack = index;
       chosen = 0;
       nextSend = 0;

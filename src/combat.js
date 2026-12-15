@@ -80,6 +80,7 @@ export function activate(g, reward = false) {
     awakening: g.clock + 1.4,
   });
   g.charge = 0;
+  p.motion = null;
   g.reload = 0;
   g.cool = 0;
   g.aim = false;

@@ -7,6 +7,9 @@ import { encounter } from "./encounter";
 import { level, hidden, meteor, torrent, title } from "./mutation";
 import { landmarks } from "./landmarks";
 import { supplies, claw, barrett } from "./game";
+import { paired, meleePose, swing, motionStats } from "./melee.js";
+
+import { bladeView } from "./bladeView.js";
 import { edge } from "./combat";
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -75,13 +78,13 @@ const dark = 0x16232e,
   steel = 0x435769,
   light = 0x91a7b5,
   gold = 0xf7b035;
-export function weapon(w, compact = false) {
+export function weapon(w, compact = false, hand = 0) {
   const { box: b, tube: t, build, contour } = model(),
     a = w.color;
   const block = (x, y, z, width, h, d, c, rx = 0) =>
     b(x, y, z, width, h, d, c, rx, 0, 0, compact ? 0 : 0.012);
   if (w === edge) {
-    for (const s of [-1, 1]) {
+    for (const s of hand ? [hand] : [-1, 1]) {
       block(s * 0.31, -0.09, 0.01, 0.105, 0.12, 0.35, dark);
       for (let i = 0; i < 15; i++) {
         const theta = (i - 7) * 0.12;
@@ -227,8 +230,8 @@ export function weapon(w, compact = false) {
     if (big) t(0, 0, -1, 0.074, 0.22, a, Math.PI / 2);
   } else if (w.id >= 14) {
     const dual = w.id === 14 || w.id === 17;
-    for (const side of dual ? [-1, 1] : [0]) {
-      const x = side * 0.27;
+    for (const side of dual ? (hand ? [hand] : [-1, 1]) : [0]) {
+      const x = hand ? 0 : side * 0.27;
       block(x, 0, 0.08, 0.079, 0.077, 0.32, dark);
       if (w.id === 17) {
         block(x, 0, 0, 0.18, 0.135, 0.22, steel);
@@ -327,7 +330,7 @@ export function weapon(w, compact = false) {
     block(0, 0, 0.09, 0.069, 0.083, 0.2, dark);
   } else if (!w.cap) {
     const len = [0.36, 0.69, 0.29][w.id - 5];
-    const blades = w.id === 7 ? [-1, 1] : [0];
+    const blades = w.id === 7 && !hand ? [-1, 1] : [0];
     for (const side of blades) {
       const x = side * 0.032;
       block(x, 0.02, -len / 2, 0.035, 0.098, len, steel);
@@ -603,7 +606,8 @@ export function weapon(w, compact = false) {
     }
   }
   const item = build();
-  if (w.cap && !compact) {
+  if (w === edge && hand) item.geometry.translate(-hand * 0.31, 0, 0);
+  if (!compact) {
     item.material.metalness = 0.31;
     item.material.roughness = 0.39;
     item.material.onBeforeCompile = (shader) => {
@@ -707,6 +711,31 @@ export function showcase(canvas, id, skin = 0) {
     camera.updateProjectionMatrix();
     renderer.render(scene, camera);
   }
+  let frame;
+  const dummy = {};
+  canvas.onswing = (heavy) => {
+    cancelAnimationFrame(frame);
+    const now = performance.now() / 1000;
+    swing(dummy, gear[id], now, heavy, heavy);
+    function update() {
+      const t = performance.now() / 1000;
+      if (dummy.motion.wind && t >= dummy.motion.start + dummy.motion.duration)
+        swing(dummy, gear[id], t, true);
+      const pose = meleePose(dummy, id, t, dummy.motion.side);
+      mesh.rotation.set(
+        (pose?.roll || 0) * 0.48,
+        Math.PI / 2 + (pose?.yaw || 0),
+        (pose?.pitch || 0) * 0.86,
+      );
+      mesh.position.set((pose?.x || 0) * r * 0.65, (pose?.y || 0) * r, 0);
+      mesh.material.emissive
+        .set(gear[id].color)
+        .multiplyScalar(0.32 * ((pose?.hit || 0) + (pose?.prep || 0)));
+      render();
+      if (pose) frame = requestAnimationFrame(update);
+    }
+    update();
+  };
   const resize = new ResizeObserver(render);
   resize.observe(canvas);
   canvas.onpointerdown = (e) => canvas.setPointerCapture(e.pointerId);
@@ -718,12 +747,80 @@ export function showcase(canvas, id, skin = 0) {
     }
   };
   return () => {
+    cancelAnimationFrame(frame);
+    canvas.onswing = null;
     resize.disconnect();
     canvas.onscale =
       canvas.onwheel =
       canvas.onpointerdown =
       canvas.onpointermove =
         null;
+    dispose(scene, renderer);
+  };
+}
+// The dressing room uses the same skeleton, arm solver and motion data as a live match.
+export function rehearsal(canvas, profile, w, skin, heavy, slow) {
+  const renderer = new T.WebGLRenderer({
+    canvas,
+    alpha: true,
+    antialias: true,
+  });
+  const scene = new T.Scene(),
+    camera = new T.PerspectiveCamera(33, 1, 0.05, 18);
+  lights(scene);
+  const rim = new T.DirectionalLight(0x7fdfff, 3.6);
+  rim.position.set(1, 2, -3);
+  scene.add(rim);
+  const a = { id: 0, held: w.id, x: 0, z: 0, ...profile };
+  const group = actor(!!a.team, true, a);
+  group.children[3].visible = false;
+  group.add(new T.Group());
+  group.rotation.y = Math.PI - 0.6;
+  scene.add(group);
+  const gait = advance({}, a, 0);
+  const prop = (id, side) => {
+    const item = weapon(gear[id], false, side);
+    finish(item, skin);
+    return item;
+  };
+  preload();
+  const observer = new ResizeObserver(() => {
+    const { clientWidth: width, clientHeight: height } = canvas;
+    renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+    renderer.setSize(width, height, false);
+    camera.aspect = width / Math.max(1, height);
+    camera.position.set(0, 1.3, Math.max(4.5, 4.65 / camera.aspect));
+    camera.lookAt(0, 1.04, 0);
+    camera.updateProjectionMatrix();
+  });
+  observer.observe(canvas);
+  canvas.onpointerdown = (e) => canvas.setPointerCapture(e.pointerId);
+  canvas.onpointermove = (e) => {
+    if (canvas.hasPointerCapture(e.pointerId))
+      group.rotation.y += e.movementX * 0.013;
+  };
+  const { windup, recovery } = motionStats(w, a);
+  let frame,
+    t = 0,
+    last = performance.now(),
+    next = 0.22;
+  function animate(now) {
+    frame = requestAnimationFrame(animate);
+    t += Math.min(0.08, (now - last) / 1000) * (slow ? 0.5 : 1);
+    last = now;
+    if (t >= next) {
+      swing(a, w, t, heavy, heavy);
+      next = t + (heavy ? windup + recovery : w.delay) + 0.32;
+    }
+    if (a.motion?.wind && t >= a.motion.start + windup) swing(a, w, t, true);
+    pose(group, a, t, !!a.team, true, gait, prop);
+    renderer.render(scene, camera);
+  }
+  frame = requestAnimationFrame(animate);
+  return () => {
+    cancelAnimationFrame(frame);
+    canvas.onpointerdown = canvas.onpointermove = null;
+    observer.disconnect();
     dispose(scene, renderer);
   };
 }
@@ -1355,13 +1452,15 @@ export function arena(canvas, game) {
   });
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(72, 1, 0.04, 110);
+  const ultra = game.opts.quality === 2;
   const sun = lights(scene);
   if (game.opts.quality) {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.mapSize.setScalar(ultra ? 2048 : 1024);
+    sun.shadow.bias = -0.00015;
     Object.assign(sun.shadow.camera, {
       top: 27,
       bottom: -27,
@@ -1383,6 +1482,14 @@ export function arena(canvas, game) {
   const crates = game.drops.map(crate);
   if (crates.length) scene.add(...crates);
   lights(arms);
+  if (game.opts.quality) {
+    const rim = new T.DirectionalLight(0x89dfff, 2.3);
+    rim.position.set(-2, 1.4, -3);
+    arms.add(rim);
+  }
+  const blades = [-1, 1].map((side) =>
+    bladeView(arms, side, game.opts.bladeFx ?? 1),
+  );
 
   const flash = new T.Mesh(
     new T.OctahedronGeometry(0.092),
@@ -1402,7 +1509,12 @@ export function arena(canvas, game) {
     const w = canvas.clientWidth,
       h = canvas.clientHeight;
     renderer.setPixelRatio(
-      Math.min(devicePixelRatio, game.opts.quality ? 1.6 : 1) * resolution,
+      Math.min(
+        ultra
+          ? T.MathUtils.clamp(devicePixelRatio, 1.25, 2)
+          : Math.min(devicePixelRatio, game.opts.quality ? 1.6 : 1),
+        Math.sqrt(6000000 / (w * h)),
+      ) * resolution,
     );
     renderer.setSize(w, h, false);
     camera.aspect = eye.aspect = w / h;
@@ -1414,12 +1526,13 @@ export function arena(canvas, game) {
   renderer.autoClear = false;
   const gaits = new Map(),
     props = new Map();
-  const prop = (id) => {
+  const prop = (id, side = 0) => {
     const w =
       gear[id] ??
       (id === meteor.id ? meteor : id === torrent.id ? torrent : gear[0]);
-    if (!props.has(w)) props.set(w, weapon(w, true));
-    return props.get(w).clone();
+    const key = id + ":" + side;
+    if (!props.has(key)) props.set(key, weapon(w, true, side));
+    return props.get(key).clone();
   };
   let lastFrame;
   function draw() {
@@ -1562,7 +1675,8 @@ export function arena(canvas, game) {
         (a.held == null || a.held < 0 || gear[a.held]?.cap > 0);
       bot.children[0].position.y = bot.children[3].visible ? 0.045 : 0;
       const near =
-        Math.hypot(a.x - p.x, a.z - p.z) < (game.opts.quality ? 36 : 20);
+        Math.hypot(a.x - p.x, a.z - p.z) <
+        (ultra ? 48 : game.opts.quality ? 36 : 20);
       pose(bot, a, t, infected, near, gait, prop);
       if (a.dead && (!near || !bot.userData.rig)) bot.visible = false;
     }
@@ -1570,31 +1684,33 @@ export function arena(canvas, game) {
     renderer.render(scene, camera);
     if (p.dead || game.scoped) return;
     const w = game.gun;
+    const dual = paired(w.id);
     if (!guns.has(w.id)) {
-      const model = weapon(w);
-      if (w.id >= 0) finish(model, game.opts.skin);
-      guns.set(w.id, model);
-      arms.add(model);
+      const parts = [-1, 1].map((side) => {
+        if (side < 0 && !dual) return null;
+        const mesh = weapon(w, false, dual ? side : 0);
+        if (w.id >= 0) finish(mesh, game.opts.skin);
+        arms.add(mesh);
+        return mesh;
+      });
+      guns.set(w.id, parts);
     }
-    guns.forEach((g, id) => (g.visible = id === w.id));
-    const gun = guns.get(w.id);
+    guns.forEach((parts, id) =>
+      parts.forEach((m) => {
+        if (m) m.visible = id === w.id;
+      }),
+    );
+    const parts = guns.get(w.id),
+      gun = parts[1];
     if (oldGear !== w) {
       oldGear = w;
       switched = t;
     }
     const drawIn = Math.max(0, 1 - (t - switched) / 0.24);
-    const smashing = p.smash > t && !w.cap;
     const kick =
       drawIn > 0 && !(p.flash > t)
         ? 0
-        : smashing
-          ? (p.smash - t) / 0.36
-          : Math.max(
-              0,
-              1 -
-                (w.delay - Math.min(game.cool, w.delay)) /
-                  (w.cap ? 0.12 : w.delay),
-            );
+        : Math.max(0, 1 - (w.delay - Math.min(game.cool, w.delay)) / 0.12);
     const load = game.reload ? Math.sin((Math.PI * game.reload) / w.load) : 0;
     const stride = gaits.get(p.id),
       phase = stride.phase * Math.PI * 2,
@@ -1606,14 +1722,11 @@ export function arena(canvas, game) {
       0.032 * stride.landing +
       (stride.air ? 0.014 : 0);
     const offset = Math.min(1, eye.aspect / 0.98);
-    if (w === edge || w.id === 14 || w.id === 17) {
-      const swing = Math.sin(kick * Math.PI);
-      gun.position.set(0, -0.285 + bob + 0.09 * swing, -0.56);
-      gun.scale.x = offset;
-      gun.rotation.set(0.53 - 0.44 * swing, 0, 0.34 * swing);
-      gun.material.emissive.set(swing > 0.5 ? 0x226277 : 0x082035);
-      flash.visible = false;
-    } else if (w.cap) {
+    blades.forEach((drawBlade, i) =>
+      drawBlade(!w.cap && parts[i], w, p, t, offset, bob, sway, drawIn),
+    );
+    flash.visible = false;
+    if (w.cap) {
       gun.position.set(
         0.245 * offset + sway,
         (w === barrett || w.id === 12 || w.id === 13 || w === meteor
@@ -1645,37 +1758,16 @@ export function arena(canvas, game) {
           ),
         ),
       );
-    } else {
-      flash.visible = false;
-      gun.position.set(
-        ((w.id === 10 || w.id === 6 ? 0.38 : 0.27) -
-          Math.sin(kick * Math.PI) * 0.47) *
-          offset,
-        -0.24 + bob,
-        w.id === 10 || w.id === 15 || w.id === 16
-          ? -0.72
-          : w.id === 6
-            ? -0.63
-            : -0.48,
-      );
-      gun.rotation.set(0.77 - kick * 0.85, 0.42 + kick * 1.1, -0.54);
+      gun.position.y -= 0.21 * drawIn;
+      gun.rotation.z += 0.55 * drawIn + sway * 1.4 - stride.side * pace * 0.048;
+      gun.rotation.x += 0.07 * stride.landing - (stride.air ? 0.045 : 0);
     }
-    if (game.charge) {
-      gun.rotation.z -= 0.5;
-      gun.rotation.x += 0.3;
-      gun.position.y += 0.065;
-      gun.material.emissive.set(0x704413);
-    } else if (!w.cap && w !== edge)
-      gun.material.emissive.set(smashing ? 0x995519 : 0);
-    gun.position.y -= 0.21 * drawIn;
-    gun.rotation.z += 0.55 * drawIn + sway * 1.4 - stride.side * pace * 0.048;
-    gun.rotation.x += 0.07 * stride.landing - (stride.air ? 0.045 : 0);
     if (w.cap && [8, 11, 12, 13, -3, -4].includes(w.id)) {
       gun.material.emissive
         .set(w.color)
         .multiplyScalar(0.028 + 0.018 * Math.sin(4 * t) + 0.23 * kick);
     }
-    const dual = w === edge || w.id === 14 || w.id === 17;
+
     hands.forEach((hand, i) => {
       const side = i ? 1 : -1;
       hand.visible = i === 1 || dual || w.slot === 0;
@@ -1699,12 +1791,17 @@ export function arena(canvas, game) {
           i ? 0.45 - load * 0.55 : -0.64 + load * 0.5,
         );
       } else {
-        hand.position.set(
-          dual ? side * 0.28 * offset : gun.position.x,
-          gun.position.y - 0.095,
-          gun.position.z + 0.14,
+        const blade = parts[i];
+        if (!blade) return;
+        anchor.set(0, -0.042, w === claw || w.id === 17 ? 0.055 : 0.137);
+        hand.position
+          .copy(anchor.applyQuaternion(blade.quaternion))
+          .add(blade.position);
+        hand.rotation.set(
+          0.28 + blade.rotation.x * 0.38,
+          blade.rotation.y * 0.7,
+          side * 0.48 + blade.rotation.z * 0.54,
         );
-        hand.rotation.set(0.42, side * (i ? 0.18 : 0.65), side * 0.39);
       }
       hand.material.emissive.set(w === claw ? 0x184726 : dual ? 0x092b44 : 0);
     });

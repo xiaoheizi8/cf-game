@@ -18,7 +18,7 @@ function weathering(mesh, quality) {
       v = Math.abs(n.getY(i)) > 0.6 ? p.getZ(i) : p.getY(i);
     uv.setXY(i, u / 4, v / 4);
   }
-  const size = 128;
+  const size = quality === 2 ? 256 : 128;
   function texture(fn) {
     const data = new Uint8Array(size * size * 4);
     for (let y = 0; y < size; y++)
@@ -30,12 +30,14 @@ function weathering(mesh, quality) {
     const tex = new T.DataTexture(data, size, size);
     tex.wrapS = tex.wrapT = T.RepeatWrapping;
     tex.generateMipmaps = true;
+    tex.anisotropy = quality === 2 ? 8 : quality ? 4 : 1;
     tex.magFilter = T.LinearFilter;
     tex.minFilter = T.LinearMipMapLinearFilter;
     tex.needsUpdate = true;
     return tex;
   }
-  const relief = (x, y) => (x % 32 === 0 || y % 32 === 0 ? 0.46 : 1);
+  const relief = (x, y) =>
+    x % (size / 4) === 0 || y % (size / 4) === 0 ? 0.46 : 1;
   const grain = texture((x, y) => {
     const v =
       relief(x, y) *

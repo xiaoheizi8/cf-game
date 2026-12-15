@@ -113,11 +113,14 @@ export function attachRooms(server) {
           strain: m.strain,
           packs:
             Array.isArray(m.packs) &&
-            m.packs.length === initial.packs.length &&
+            [initial.packs.length - 1, initial.packs.length].includes(
+              m.packs.length,
+            ) &&
             m.packs.every(validKit)
-              ? m.packs
+              ? initial.packs.map((kit, i) => m.packs[i] ?? kit)
               : initial.packs,
-          pack: [0, 1, 2, 3, 4].includes(m.pack) ? m.pack : 0,
+          pack:
+            Number.isInteger(m.pack) && !!initial.packs[m.pack] ? m.pack : 0,
           loadout: validKit(m.loadout) ? m.loadout : initial.loadout,
           touch: !!m.touch,
         };

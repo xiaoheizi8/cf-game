@@ -1,6 +1,7 @@
 import { ControlEditor } from "./Controls";
 import React, { useEffect, useState, useRef } from "react";
-import { defaults, tempos, heavyStats } from "./rules";
+import { styleFor } from "./melee.js";
+import { qualities, defaults, tempos, heavyStats } from "./rules";
 import "./loadout.css";
 import Guide from "./Guide";
 import { createRoot } from "react-dom/client";
@@ -37,6 +38,7 @@ import { gear, slots, maps, modes, levels, initial, effects } from "./game";
 import { fields, layout, newDrops } from "./maps";
 import Battle, { tone, Radar } from "./Battle";
 import { showcase } from "./view";
+import Rehearsal from "./Rehearsal";
 import "./style.css";
 import "./game.css";
 import "./combat.css";
@@ -44,6 +46,7 @@ import "./atlas.css";
 import { VariantPicker, Traits } from "./MutationHud";
 import { variants } from "./mutation";
 import "./mutation.css";
+import "./packs.css";
 const storage = "riftline.v1";
 function read() {
   try {
@@ -51,6 +54,9 @@ function read() {
     const active = { ...initial, map: 5, ...saved };
     if (saved.packs) active.packs = defaults.map((p, i) => saved.packs[i] ?? p);
     if (!saved.packs) active.packs = [active.loadout, ...defaults.slice(1)];
+    if (!Number.isInteger(active.pack) || !active.packs[active.pack])
+      active.pack = 0;
+    active.loadout = active.packs[active.pack];
     return active;
   } catch {
     return initial;
@@ -58,6 +64,7 @@ function read() {
 }
 function Preview({ id, skin }) {
   const ref = useRef(),
+    [demo, show] = useState(false),
     [error, set] = useState(false);
   useEffect(() => {
     try {
@@ -71,6 +78,16 @@ function Preview({ id, skin }) {
   ) : (
     <>
       <canvas ref={ref} />
+      {!gear[id].cap && (
+        <div className="swingBtns">
+          <button onClick={() => ref.current?.onswing?.(false)}>
+            试挥轻刀
+          </button>
+          <button onClick={() => ref.current?.onswing?.(true)}>试挥重刀</button>
+          <button onClick={() => show(true)}>全角色</button>
+          {demo && <Rehearsal id={id} skin={skin} close={() => show(false)} />}
+        </div>
+      )}
       <div className="lensBtns">
         {[-1, 1].map((d) => (
           <button
@@ -103,6 +120,7 @@ function Arsenal({ data, set }) {
             <button
               key={i}
               className={data.pack === i ? "current" : ""}
+              aria-pressed={data.pack === i}
               onClick={() => {
                 set({ pack: i, loadout: pack });
                 pick(pack[w.slot]);
@@ -113,7 +131,15 @@ function Arsenal({ data, set }) {
           ))}
         </div>
         <div className="bagList">
-          {data.loadout.map((v) => gear[v].name).join("　/　")}
+          {data.loadout.map((v, i) => (
+            <button
+              key={v}
+              onClick={() => pick(v)}
+              aria-label={slots[i] + " " + gear[v].name}
+            >
+              {gear[v].name}
+            </button>
+          ))}
         </div>
         <div className="tabs">
           {slots.map((s, i) => (
@@ -161,8 +187,9 @@ function Arsenal({ data, set }) {
         {effects[id] && <p className="effects">{effects[id]}</p>}
         {!w.cap && (
           <p className="effects">
-            重刀伤害 {heavyStats(w).damage}　蓄力{" "}
-            {heavyStats(w).windup.toFixed(2)} 秒
+            {styleFor(id)[0]} · 重刀 {heavyStats(w).damage}　蓄力{" "}
+            {heavyStats(w).windup.toFixed(2)}s　恢复{" "}
+            {heavyStats(w).recovery.toFixed(2)}s
           </p>
         )}
         <div className="rotate">
@@ -377,8 +404,8 @@ function Popup({ type, close, data, set }) {
               生化模式按 E 释放技能，按 F 变身，手机点击对应按钮。单人击杀 6
               个感染者后可变身。猎手双弧能同时击中多个目标，星潮可震退周围的感染者。
               <br />
-              B 切换背包，近战时右键或 V 使用重刀。巴雷特开镜时按 Z 或滚轮切换
-              2× / 4×，手机点倍率键。
+              B 打开背包，按 1–6 选择，近战时右键或 V 使用重刀。巴雷特开镜时按 Z
+              或滚轮切换 2× / 4×，手机点倍率键。
               <br />
               WASD 移动　Shift 冲刺　空格 跳跃　R 换弹
               <br />1 / 2 / 3 切换武器　Tab 查看战绩　Esc 或 P 暂停
@@ -398,7 +425,18 @@ function Popup({ type, close, data, set }) {
                 onChange={(e) => edit(e.target.value)}
               />
             </label>
-            {choices("画面质量", "quality", ["流畅", "高清"])}
+            {choices("画面质量", "quality", qualities)}
+            <p className="qualityNote">
+              {
+                [
+                  "低负载 · 关闭动态阴影",
+                  "抗锯齿 · 动态阴影 · 纹理细节",
+                  "高分辨率渲染 · 2K 阴影 · 精细地表",
+                ][data.quality]
+              }
+              ，分辨率随帧率调节
+            </p>
+            {choices("挥刀光效", "bladeFx", ["关闭", "标准", "炫彩"])}
             <label className="option">
               <b>视角灵敏度</b>
               <input

@@ -1,3 +1,4 @@
+import { meleePose, paired, styleFor } from "./melee.js";
 import { legPose } from "./stride.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
@@ -52,6 +53,7 @@ function attach(group, asset, a, infected) {
   return { body, bones, mesh };
 }
 // Analytic two-link arm, in spine coordinates. Keep the elbow outside the torso.
+const shine = new T.Color();
 const downAxis = new T.Vector3(0, -1, 0),
   axis = new T.Vector3(),
   bend = new T.Vector3(),
@@ -108,21 +110,29 @@ export function pose(group, a, t, infected, near, gait, prop) {
   const move = gait.weight;
   const held = a.held ?? [0, 2, 1, 8][a.id % 4],
     armed = !infected && !a.hunter;
-  const melee = armed && [5, 6, 7, 10, 14, 15, 16, 17].includes(held);
+  const blade = infected ? -1 : a.hunter ? -2 : held;
+  const melee = armed && !!styleFor(held),
+    dual = paired(blade);
+  const rightPose = meleePose(a, blade, t),
+    leftPose = dual ? meleePose(a, blade, t, -1) : null;
+  const action = rightPose || leftPose;
   const recoil = swing * 0.08;
   if (armed) {
     if (rig.held !== held) {
       rig.item?.removeFromParent();
-      rig.item = prop(held);
+      rig.left?.removeFromParent();
+      rig.left = dual ? prop(held, -1) : null;
+      if (rig.left) {
+        b.Spine.add(rig.left);
+        rig.left.scale.setScalar(0.9);
+      }
+      rig.item = prop(held, dual ? 1 : 0);
       rig.held = held;
       b.Spine.add(rig.item);
       rig.item.scale.setScalar(melee ? 0.9 : 0.74);
     }
     const hand = rig.item;
-    if (melee) {
-      hand.position.set([14, 17].includes(held) ? 0 : 0.32, 0.16, -0.33);
-      hand.rotation.set(0.72 - swing, 0.21 * swing, -0.46 + swing);
-    } else {
+    if (!melee) {
       hand.position.set(0.12, 0.315, -0.304 + recoil);
       hand.rotation.set(recoil, -0.045, -0.034);
     }
@@ -140,10 +150,22 @@ export function pose(group, a, t, infected, near, gait, prop) {
     Math.sin(phase) * 0.1 * move * gait.forward + 0.1 * gait.side * move,
     -0.039 * Math.max(-6, Math.min(6, side)) + 0.02 * Math.sin(t * 3),
   );
+  if (action) {
+    b.Spine.rotation.y += action.twist;
+    b.Spine.rotation.x += 0.13 * action.prep - 0.17 * action.hit;
+    if (!hit)
+      rig.mesh.material.emissive.lerp(
+        shine.set(action.tint),
+        action.hit * 0.19 + action.prep * 0.12,
+      );
+  }
+  b.Head.rotation.y = action ? -action.twist * 0.65 : 0;
   b.Head.rotation.x = infected ? 0.14 : 0.03;
   if (a.hunter) {
     const rank = a.elite || a.hunts >= 4 ? 2 : a.hunts >= 2 ? 1 : 0;
-    rig.mesh.material.color.set([0x8bf6ff, 0xfeda6f, 0xff866e][rank]);
+    rig.mesh.material.color.set(
+      a.elite === "guard" ? 0xffcd66 : [0x8bf6ff, 0xfeda6f, 0xff866e][rank],
+    );
     rig.body.scale.x = 1.12 + 0.08 * rank;
   }
   for (const s of [-1, 1]) {
@@ -158,15 +180,22 @@ export function pose(group, a, t, infected, near, gait, prop) {
       -leg.roll,
       "XYZ",
     );
-    if (melee && (s > 0 || held === 14 || held === 17)) {
-      reach(
-        b,
-        key,
-        s,
-        held === 14 || held === 17 ? s * 0.25 : 0.32,
-        0.13,
-        -0.245,
+    const pose = s === 1 ? rightPose : leftPose;
+    if (melee && (s > 0 || dual)) {
+      const x = s * 0.29 + (pose?.x || 0) * 0.78,
+        y = 0.14 + (pose?.y || 0) * 1.38 - 0.04 * run,
+        z = -0.255 + (pose?.z || 0) * 0.69;
+      const item = s === 1 ? rig.item : rig.left;
+      item.rotation.set(
+        0.72 + (pose?.pitch || 0),
+        s * 0.11 + (pose?.yaw || 0),
+        -s * 0.46 + (pose?.roll || 0),
       );
+      item.position.set(0, 0.02, -0.115).applyQuaternion(item.quaternion);
+      item.position.x += x;
+      item.position.y += y;
+      item.position.z += z;
+      reach(b, key, s, x, y, z);
     } else if (armed && !melee) {
       const support = s < 0 && ![3, 4, 9].includes(held);
       reach(
@@ -178,10 +207,21 @@ export function pose(group, a, t, infected, near, gait, prop) {
         support ? -0.395 + recoil : -0.295 + recoil,
       );
     } else {
+      if (pose) {
+        reach(
+          b,
+          key,
+          s,
+          s * 0.31 + pose.x * 0.77,
+          0.12 + pose.y * 1.4,
+          -0.305 + pose.z * 0.65,
+        );
+        continue;
+      }
       b[key + "Arm"].rotation.set(
         (infected ? 0.56 : 0.44) -
           0.55 * run * gait.forward +
-          swing * (infected || a.hunter ? 1.36 : 0.88),
+          (action ? 0 : swing) * (infected || a.hunter ? 1.36 : 0.88),
         0,
         s * (0.12 + aw * 1.18 + (gait.air ? 0.34 : 0)) - 0.27 * run * gait.side,
       );

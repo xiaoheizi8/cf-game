@@ -133,6 +133,7 @@ export class Infection {
       pulse: 0,
       awakening: 0,
       slash: 0,
+      motion: null,
       chainUntil: 0,
       carrier: first,
       infections: 0,
@@ -223,6 +224,8 @@ export class Infection {
       a.stacks = Math.min(30, a.stacks + 5);
       b.out = kind !== "pulse" && !ap.sim.gun.cap;
       b.dead = b.out ? 9999 : 3;
+      b.motion = null;
+      this.players.get(b.id).sim.charge = 0;
       b.veil = b.rush = b.frenzy = 0;
       this.progress.remains.push({
         id: b.id,
@@ -356,6 +359,8 @@ export class Infection {
         "smash",
       ])
         if (a[field] > this.clock) unit[field] = a[field];
+      if (a.motion && a.motion.start + a.motion.duration > this.clock)
+        unit.motion = a.motion;
       if (unit.pulse) unit.origin = a.origin;
       if (a.shield > 0) unit.shield = a.shield;
       return unit;

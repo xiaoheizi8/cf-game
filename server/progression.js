@@ -91,6 +91,7 @@ export class Progression {
   equip(sim) {
     const p = sim.me;
     sim.reload = sim.charge = 0;
+    p.motion = null;
     sim.slot = 0;
     sim.emit("primary");
     sim.aim = false;
