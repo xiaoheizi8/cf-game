@@ -240,7 +240,7 @@ export function district(scene, game, model) {
       for (const a of [0.66, h - 0.64])
         lit(x, y + a, z, wide + 0.13, 0.14, d + 0.14, turquoise);
     }
-    if (wide > 2 && h >= 3 && kind !== "foundation") {
+    if (wide > 2 && h >= 3 && kind !== "tank" && kind !== "foundation") {
       for (let k = -wide / 2 + 1.15; k <= wide / 2 - 1; k += 2.35) {
         const u = x + k,
           Y = y + 1.94;
@@ -523,8 +523,7 @@ export function district(scene, game, model) {
     m.peak(-5, 18, -14, 4.2, 6, trim, Math.PI / 4);
     t(-5, 14, -11.5, 1.48, 0.21, midnight, Math.PI / 2);
     t(-5, 14, -11.36, 1.3, 0.12, gold, Math.PI / 2);
-    b(-5, 14.5, -11.25, 0.14, 1, 0.07, trim);
-    b(-4.68, 13.78, -11.25, 0.84, 0.12, 0.07, trim, 0, 0, -0.6);
+    // Both hands are animated by orbital().
     b(-5, 21.2, -14, 0.14, 2.66, 0.16, brass);
     b(-5, 21.47, -14, 1.48, 0.16, 0.16, brass);
     for (let i = 0; i < 14; i++) {

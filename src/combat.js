@@ -164,6 +164,7 @@ export function strike(a, b, damage, now, critical = false) {
   a.dealt = (a.dealt || 0) + lost;
   if (critical) a.crit = (a.crit || 0) + 1;
   return {
+    attacker: a.name,
     amount: lost,
     blocked,
     critical,

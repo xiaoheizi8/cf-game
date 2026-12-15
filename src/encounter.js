@@ -41,6 +41,48 @@ export function encounter(scene, game, model) {
   beacon.position.y = 4;
   chest.add(beacon);
   scene.add(device, chest);
+  const canopy = model(),
+    plane = model();
+  canopy.ball(0, 3.85, 0, 1.95, 0.63, 1.95, 0x68eaf7);
+  canopy.tube(0, 3.62, 0, 1.92, 0.19, 0xff9b38);
+  plane.box(0, 0, 0, 6, 0.82, 1.36, 0x194765);
+  plane.box(0.4, 0.16, 0, 1.55, 0.24, 9, 0x5082a1);
+  plane.box(-2.17, 0.47, 0, 1.16, 0.71, 3.9, 0x215573);
+  plane.box(2.6, 0.28, 0, 1.11, 0.45, 1.26, 0x85faff);
+  for (const s of [-1, 1]) {
+    canopy.box(
+      1.15 * s,
+      2.33,
+      0,
+      0.025,
+      3.1,
+      0.025,
+      0xb1ddec,
+      0,
+      0,
+      -s * 0.355,
+    );
+    canopy.box(0, 2.33, 1.15 * s, 0.025, 3.1, 0.025, 0xb1ddec, 0.355 * s);
+    plane.tube(0, 0, 3 * s, 0.36, 2.6, 0x233957, 0, Math.PI * 0.5);
+    plane.box(-2.2, 0, 3 * s, 1.86, 0.12, 0.12, 0x61edff);
+  }
+  const chute = canopy.build(),
+    ship = plane.build();
+  scene.add(ship);
+  chest.add(chute);
+  const smoke = new T.InstancedMesh(
+    new T.IcosahedronGeometry(1),
+    new T.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0.21,
+      depthWrite: false,
+      color: 0x56dfff,
+    }),
+    12,
+  );
+  const tmp = new T.Object3D();
+  smoke.frustumCulled = false;
+  chest.add(smoke);
   const pools = [[], [], []];
   function sync(entries, pool, make, update) {
     while (pool.length < entries.length) {
@@ -63,6 +105,31 @@ export function encounter(scene, game, model) {
     const o = game.objective;
     device.visible = o?.type === "device";
     chest.visible = !!o && !device.visible;
+    const left = (o?.lands || 0) - t;
+    ship.visible = chute.visible = o?.type === "air" && left > 0;
+    smoke.visible = o?.type === "air" && left <= 0;
+    if (ship.visible) {
+      chute.scale.setScalar(Math.min(1, left * 2.7));
+      chute.rotation.z = 0.085 * Math.sin(t * 4);
+      ship.position.set(o.x + (3 - left) * 14 - 5, (o.y || 0) + 14, o.z);
+    }
+    if (smoke.visible) {
+      smoke.material.color.set(o.rare ? 0xffad25 : 0x5eeaff);
+      for (let j = 0; j < 12; j++) {
+        const f = (j / 12 + t * 0.41) % 1;
+        tmp.position.set(
+          0.54 * Math.sin(t + j) + f * 0.91,
+          1 + f * 3,
+          0.42 * Math.cos(t + j),
+        );
+        tmp.scale.setScalar(0.53 * Math.sin(Math.PI * f));
+        tmp.updateMatrix();
+        smoke.setMatrixAt(j, tmp.matrix);
+      }
+      smoke.instanceMatrix.needsUpdate = true;
+    }
+    beacon.material.color.set(o?.rare ? 0xffb313 : 0xc37dff);
+    glow.color.set(o?.rare ? 0xffda4e : 0xd28aff);
     if (o) {
       const item = device.visible ? device : chest;
       item.position.set(

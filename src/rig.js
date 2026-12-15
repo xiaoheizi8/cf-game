@@ -1,3 +1,4 @@
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { meleePose, paired, styleFor } from "./melee.js";
 import { legPose } from "./stride.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -34,6 +35,11 @@ function attach(group, asset, a, infected) {
         ? 0xffcd66
         : 0x76caff;
   mesh.material.color.set(tint).lerp(new T.Color(0xffffff), 0.24);
+  if (a.skin && !infected && !a.hunter)
+    mesh.material.color.lerp(
+      new T.Color([0xffffff, 0xffac67, 0x61f7ff, 0xe78aff][a.skin]),
+      0.67,
+    );
   mesh.material.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <opaque_fragment>",
@@ -49,6 +55,27 @@ function attach(group, asset, a, infected) {
   const scale = infected ? 1 + (level(a) - 1) * 0.09 : a.hunter ? 1.12 : 1;
   body.scale.set(scale, 1, scale);
   const bones = Object.fromEntries(mesh.skeleton.bones.map((b) => [b.name, b]));
+  if (infected || a.hunter) {
+    const crest = a.elite || a.hunter || a.carrier;
+    const n = a.hunter ? 3 : ((a.strain ?? 0) % 3) + 1;
+    const plates = [];
+    for (let j = 0; j < n; j++) {
+      const shape = new T.ConeGeometry(
+        crest ? 0.079 : 0.055,
+        (crest ? 0.37 : 0.2) + j * 0.045,
+        4,
+      );
+      shape.rotateZ(-0.25 * (j - (n - 1) / 2));
+      shape.rotateX(0.39 + (a.strain || 0) * 0.09);
+      shape.translate((j - (n - 1) / 2) * 0.167, 0.5, 0.235);
+      plates.push(shape);
+    }
+    const ornament = new T.Mesh(
+      mergeGeometries(plates),
+      new T.MeshBasicMaterial({ color: a.hunter ? 0xffda78 : tint }),
+    );
+    bones.Spine.add(ornament);
+  }
   group.add(body);
   return { body, bones, mesh };
 }
@@ -83,16 +110,19 @@ export function pose(group, a, t, infected, near, gait, prop) {
   const asset = assets.get(infected ? "wraith" : a.hunter ? "warden" : "scout");
   const state = group.userData;
   group.children[4].visible = !gait.air;
-  if (!asset || (!near && !state.rig)) return;
-  const rig = (state.rig ??= attach(group, asset, a, infected));
-  for (let i = 0; i < 3; i++) group.children[i].visible = !near;
-  rig.body.visible = near;
   if (a.dead) state.down ??= t;
   else state.down = null;
   if (a.dead && t - state.down > 0.72) {
     group.visible = false;
     return;
   }
+  if (!near || !asset) {
+    group.children[0].position.y -= 0.32 * (gait.crouch || 0);
+  }
+  if (!asset || (!near && !state.rig)) return;
+  const rig = (state.rig ??= attach(group, asset, a, infected));
+  for (let i = 0; i < 3; i++) group.children[i].visible = !near;
+  rig.body.visible = near;
   if (!near) return;
   const b = rig.bones,
     phase = gait.phase * 2 * Math.PI;
@@ -145,7 +175,8 @@ export function pose(group, a, t, infected, near, gait, prop) {
   b.Pelvis.rotation.y = gait.turn * (1 - down);
   b.Pelvis.rotation.z = Math.sin(phase) * 0.037 * move * (1 - down);
   b.Spine.rotation.set(
-    (infected ? -0.18 : -0.02) -
+    (infected ? (a.runner || a.strain === 2 ? -0.36 : -0.21) : -0.02) -
+      0.25 * (gait.crouch || 0) -
       move * gait.forward * 0.135 +
       hit * 0.24 +
       aw * 0.17 -
@@ -155,6 +186,7 @@ export function pose(group, a, t, infected, near, gait, prop) {
       gait.turn * 0.84,
     -0.039 * Math.max(-6, Math.min(6, side)) + 0.02 * Math.sin(t * 3),
   );
+  if (!action && armed) b.Spine.rotation.x += (a.pitch || 0) * 0.42;
   if (action) {
     b.Spine.rotation.y += action.twist;
     b.Spine.rotation.x += 0.13 * action.prep - 0.17 * action.hit;
@@ -165,7 +197,10 @@ export function pose(group, a, t, infected, near, gait, prop) {
       );
   }
   b.Head.rotation.y = (action ? -action.twist * 0.65 : 0) - gait.turn * 0.22;
-  b.Head.rotation.x = infected ? 0.14 : 0.03;
+  b.Head.rotation.x =
+    (infected ? 0.14 : 0.03) +
+    0.16 * (gait.crouch || 0) +
+    (a.pitch || 0) * 0.34;
   if (a.hunter) {
     const rank = a.elite || a.hunts >= 4 ? 2 : a.hunts >= 2 ? 1 : 0;
     rig.mesh.material.color.set(
@@ -224,7 +259,7 @@ export function pose(group, a, t, infected, near, gait, prop) {
         continue;
       }
       b[key + "Arm"].rotation.set(
-        (infected ? 0.56 : 0.44) -
+        (infected ? (a.carrier ? 0.88 : 0.56) : 0.44) -
           0.55 * run * gait.forward +
           (action ? 0 : swing) * (infected || a.hunter ? 1.36 : 0.88),
         0,
@@ -241,6 +276,22 @@ export function gloves(shape) {
   const pair = [];
   for (const side of [-1, 1]) {
     const m = shape();
+    for (const s of [-1, 1]) {
+      m.box(
+        0.056 * s,
+        0.066,
+        0.23,
+        0.018,
+        0.025,
+        0.209,
+        0x172433,
+        0,
+        0,
+        0,
+        0.005,
+      );
+      m.box(0.056 * s, 0.08, 0.23, 0.009, 0.005, 0.175, 0x56edff);
+    }
     m.tube(0, -0.01, 0.258, 0.084, 0.36, 0x182738, Math.PI / 2);
     m.tube(0, -0.01, 0.198, 0.088, 0.064, 0x273e51, Math.PI / 2);
     m.tube(0, -0.01, 0.139, 0.087, 0.011, 0x93a2aa, Math.PI / 2);

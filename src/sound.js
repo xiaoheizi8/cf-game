@@ -42,10 +42,15 @@ export function soundscape(context, game) {
     o.start(now);
     o.stop(now + length);
   }
+  let lastMedal,
+    lastObjective,
+    lastDeath,
+    infected = false;
   let beat = -1,
     chime = 4;
-  function foot(gait, vol, pan, ghost) {
+  function foot(gait, vol, pan, ghost, actor) {
     if (!gait?.contact) return;
+    if (actor.crouch) vol *= 0.36;
     const land = gait.contact === 2,
       impact = land ? 1.4 : 0.65 + Math.min(0.5, gait.speed * 0.07);
     ping(ghost ? 63 : land ? 76 : 102, vol * impact, 0.125, pan);
@@ -56,7 +61,11 @@ export function soundscape(context, game) {
     src.buffer = buffer;
     lp.type = "bandpass";
     lp.frequency.value =
-      game.opts.map === 7 ? 1650 : game.opts.map === 6 ? 670 : 900;
+      actor.y > 0
+        ? 1830
+        : actor.y < 0
+          ? 410
+          : [1200, 950, 1430, 480, 1520, 1090, 670, 1650][game.opts.map] || 900;
     env.gain.setValueAtTime(vol * impact * 0.45, now);
     env.gain.exponentialRampToValueAtTime(0.0001, now + 0.105);
     src.connect(lp).connect(env);
@@ -75,7 +84,32 @@ export function soundscape(context, game) {
     tick(gaits) {
       const p = game.me,
         t = game.clock;
-      if (p.dead) return;
+      if (p.dead) {
+        if (!lastDeath) {
+          ping(83, 0.41, 0.45);
+          ping(53, 0.56, 0.7, 0, 0.13);
+        }
+        lastDeath = true;
+        return;
+      }
+      lastDeath = false;
+      if (game.medal && game.medal !== lastMedal) {
+        lastMedal = game.medal;
+        const base = 260 + Math.min(6, game.chain || 1) * 51;
+        [1, 1.5, 2].forEach((f, i) => ping(base * f, 0.22, 0.19, 0, i * 0.068));
+      }
+      if (game.opts.online && t >= PREP && !infected) {
+        infected = true;
+        ping(205, 0.44, 0.74);
+        ping(205, 0.29, 0.62, 0, 0.4);
+        ping(66, 0.43, 0.83, 0, 0.13);
+      }
+      if (game.objective?.lands && lastObjective !== game.objective.lands) {
+        lastObjective = game.objective.lands;
+        ping(162, 0.31, 1.33, -0.86);
+        ping(124, 0.31, 1.7, 0.72, 0.66);
+      }
+
       if (t > chime) {
         const note = [246, 196, 110, 349, 440, 392, 220, 130][game.opts.map];
         ping(note, 0.096, 2.6, -0.45);
@@ -93,7 +127,7 @@ export function soundscape(context, game) {
         ping(68, 0.45, 0.21, 0, 0.18);
         if (t < PREP) ping(580, 0.17, 0.21);
       }
-      foot(gaits.get(p.id), 0.18, 0, p.team && game.bio);
+      foot(gaits.get(p.id), 0.18, 0, p.team && game.bio, p);
       for (const a of game.all) {
         if (a === p || a.dead || hidden(p, a, t)) continue;
         const x = a.x - p.x,
@@ -105,7 +139,7 @@ export function soundscape(context, game) {
           vol = 0.34 / (1 + d * 0.4);
         const old = cache.get(a.id) || {};
         if (a.flash > t && old.flash !== a.flash) ping(125, vol, 0.13, pan);
-        foot(gaits.get(a.id), vol * 0.65, pan, a.team && game.bio);
+        foot(gaits.get(a.id), vol * 0.65, pan, a.team && game.bio, a);
         old.flash = a.flash;
         cache.set(a.id, old);
       }

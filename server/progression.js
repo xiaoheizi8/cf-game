@@ -232,6 +232,7 @@ export class Progression {
       this.objective = {
         ...points[Math.floor(m.random() * points.length)],
         type: "air",
+        rare: t > PREP + 25 && m.random() < 0.38,
         lands: t + 3,
         loot: m.random() < 0.5 ? 1 : 2,
       };
@@ -289,10 +290,20 @@ export class Progression {
         this.next = t + 24;
       } else if (o.type === "air" && !p.team && !p.hunter) {
         p.special = o.loot;
-        p.arsenalUntil = t + 18;
+        p.arsenalUntil = t + (o.rare ? 28 : 18);
+        if (o.rare) {
+          p.armor = Math.max(80, p.armor || 0);
+          p.armorUntil = t + 15;
+        }
         this.equip(sim);
         this.objective = null;
-        notify(p, special(p, t).name + " · 18 秒", t);
+        notify(
+          p,
+          (o.rare ? "稀有空投 · 80 护盾 · " : "") +
+            special(p, t).name +
+            (o.rare ? " · 28 秒" : " · 18 秒"),
+          t,
+        );
         sim.emit("supply");
       }
     }

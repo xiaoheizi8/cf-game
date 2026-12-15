@@ -23,6 +23,7 @@ export function advance(g, p, dt) {
       turn: 0,
       air,
       landing: 0,
+      crouch: Number(!!p.crouch),
     });
   if (dt <= 0 || reset) return g;
   const speed = d / dt;
@@ -36,6 +37,7 @@ export function advance(g, p, dt) {
     clamp(yawRate * 0.056, -0.32, 0.32),
     1 - Math.exp(-dt * 10),
   );
+  g.crouch = blend(g.crouch, Number(!!p.crouch), k);
   g.speed = blend(g.speed, Math.min(13, speed), k);
   g.weight = blend(g.weight, air ? 0 : clamp(g.speed / 1.45, 0, 1), k);
   if (air || d < 0.00001) return g;
@@ -71,7 +73,8 @@ export function legPose(g, side) {
   const drop =
     0.753 -
     g.weight * (0.08 + 0.025 * Math.cos(g.phase * 4 * Math.PI)) -
-    0.12 * landing;
+    0.12 * landing -
+    0.32 * (g.crouch || 0);
   const height =
     drop - lift * (0.11 + 0.17 * run) - air * (side < 0 ? 0.28 : 0.12);
   const length = clamp(Math.hypot(front, x, height), 0.08, 0.7809);

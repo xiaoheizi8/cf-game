@@ -69,6 +69,20 @@ export function createWorld(id) {
   if (id === 5) {
     building(0, -16, 28, 10, 5, "hotel");
     stairs(0, -9.5, 5);
+    // Four flights around a service core. The landing meets the side entrance at each level.
+    wall(-17.5, -18, 2, 2, 20, 0, "column");
+    for (let i = 0; i < 5; i++) {
+      const y = i * 4;
+      slab(-15, -18, 2, 3, y + 0.5, "spiral", -1 / 3, "z");
+      slab(-15, -20.5, 2, 2, y + 1);
+      slab(-17.5, -20.5, 3, 2, y + 1.5, "spiral", -1 / 3);
+      slab(-20, -20.5, 2, 2, y + 2);
+      slab(-20, -18, 2, 3, y + 2.5, "spiral", 1 / 3, "z");
+      slab(-20, -15.5, 2, 2, y + 3);
+      slab(-17.5, -15.5, 3, 2, y + 3.5, "spiral", 1 / 3);
+      slab(-15, -15.5, 2, 2, y + 4);
+      slab(-15, -12.5, 2, 4, y + 4);
+    }
     building(-20, -1, 9, 10, 1, "bar");
     slab(-14, -6.8, 12, 3, 4);
     slab(-9, -8, 2, 6, 4);
@@ -211,6 +225,15 @@ function surface(w, p, top, t) {
   return best;
 }
 export function walk(w, p, dx, dz, t, r) {
+  if (
+    dz < 0 &&
+    p.x > 19.5 &&
+    p.x < 22.5 &&
+    p.z > 0 &&
+    p.z < 8 &&
+    Math.abs(p.y - p.z * 0.5) < 0.35
+  )
+    dz *= 1.42;
   const step = (x, z) => {
     if (Math.max(Math.abs(x), Math.abs(z)) >= r - 0.45) return;
     const dest = { x, z },
@@ -270,11 +293,11 @@ export function fall(w, p, t, dt, jump, scale = 1) {
     p.air = true;
   }
 }
-export function trace(w, a, b, pad = 0) {
+export function trace(w, a, b, pad = 0, contact = null) {
   const x = b.x - a.x || 1e-9,
     z = b.z - a.z || 1e-9,
-    y = height(a) + 1.5,
-    dy = height(b) + 1.5 - y || 1e-9;
+    y = height(a) + (a.crouch ? 1.08 : 1.5),
+    dy = height(b) + (b.crouch ? 1.08 : 1.5) - y || 1e-9;
   let near = 1,
     obj = null;
   for (const o of w.solids) {
@@ -303,6 +326,12 @@ export function trace(w, a, b, pad = 0) {
         obj = o;
       }
     }
+  if (contact && obj)
+    Object.assign(contact, {
+      x: a.x + x * near,
+      y: y + dy * near,
+      z: a.z + z * near,
+    });
   return obj;
 }
 export function breakPane(w, p, pitch, range) {
@@ -312,6 +341,7 @@ export function breakPane(w, p, pitch, range) {
     z: p.z - Math.cos(p.yaw) * range,
     y: height(p) + Math.tan(pitch) * range,
   };
+  end.crouch = p.crouch;
   const hit = trace(w, p, end);
   if (hit?.kind !== "glass") return false;
   w.broken |= 1 << hit.index;

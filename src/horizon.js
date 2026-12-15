@@ -81,7 +81,31 @@ export function horizon(scene, id, quality) {
  #endif
  vec3 bloom=sun*(.42*exp(-a*3.4)+.73*exp(-a*12.));
  vec3 sky=base+bloom;
- float disc=1.-smoothstep(.062,.065,a);
+ // Tilted ice giant, its ring shadow and atmospheric scattering in sky space.
+vec3 axis=normalize(vec3(.78,.56,-1.));
+vec3 right=normalize(cross(axis,vec3(0,1,0)));
+vec2 q=vec2(dot(d,right),dot(d,cross(right,axis)))*6.15;
+q=mat2(.948,-.318,.318,.948)*q;
+if(dot(d,axis)>.75){
+ float r=length(q);
+ float band=length(vec2(q.x,q.y*4.75));
+ float hazeRing=exp(-abs(band-1.54)*6.);
+ float dust=(smoothstep(1.24,1.36,band)-smoothstep(1.7,1.86,band))*(.65+.19*sin(band*88.)+.16*sin(band*187.));
+ float rim=exp(-abs(r-1.)*12.);
+ sky+=vec3(.09,.31,.64)*rim;
+ if(r<1.){
+   vec3 norm=vec3(q,sqrt(max(0.,1.-r*r)));
+   float shade=max(0.,dot(norm,normalize(vec3(-1.,.42,.12))));
+   float latitude=q.y+.18*norm.z;
+   float gas=.5+.28*sin(25.*latitude+.8*low)+.14*sin(79.*latitude+vapour*4.)+.08*sin(173.*latitude);
+   vec3 body=mix(vec3(.013,.028,.12),vec3(.11,.63,1.25),shade)*(.65+.7*gas);
+   body+=vec3(.47,.75,1.)*(.24+shade)*pow(1.-norm.z,2.35);
+   sky=mix(sky,body,.87);
+ }
+ if(q.y<0.||r>1.)sky+=vec3(.87,.69,.57)*(dust+.29*hazeRing);
+}
+sky*=mix(vec3(.44,.57,.86),vec3(1.),.5+.5*cos(time*.052));
+float disc=1.-smoothstep(.062,.065,a);
  sky+=disc*mix(sun,vec3(1.),.7)*1.48;
  vec3 edge=mix(mid,haze,.34)+sun*exp(-a*2.7)*.88;
  sky=mix(sky,edge*(1.-.47*smoothstep(.58,.84,vapour))+bloom,cover*.76);

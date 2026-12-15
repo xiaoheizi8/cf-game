@@ -333,6 +333,7 @@ export class Match {
       air: false,
       jump: 0,
       max: hp,
+      crouch: false,
       motion: null,
       boss,
       runner,
@@ -347,6 +348,8 @@ export class Match {
       wait: 1,
       think: 0,
       target: null,
+      vx: 0,
+      vz: 0,
     });
     a.slow = a.power = a.energy = 0;
     if (!a.id) {
@@ -520,6 +523,10 @@ export class Match {
         b: b.name,
         t: this.clock,
         me: a === this.me,
+        id: a.id,
+        victim: b.id,
+        critical,
+        finisher: !this.gun.cap && a === this.me,
       });
       this.feed.length = Math.min(4, this.feed.length);
       if (a === this.me) this.emit("kill", info);
@@ -591,11 +598,12 @@ export class Match {
         dz = b.z - p.z;
       const side = Math.abs(dx * Math.cos(p.yaw) + dz * Math.sin(p.yaw));
       const y =
-        1.58 +
+        (p.crouch ? 1.16 : 1.58) +
         (p.y || 0) +
         this.jump +
         Math.tan(this.pitch) * Math.hypot(dx, dz) -
-        height(b);
+        height(b) +
+        (b.crouch ? 0.42 : 0);
       if (
         d > near ||
         dx * Math.sin(p.yaw) - dz * Math.cos(p.yaw) < 0 ||
@@ -629,7 +637,7 @@ export class Match {
         d = dist(device, p);
       const side = Math.abs(dx * Math.cos(p.yaw) + dz * Math.sin(p.yaw));
       const y =
-        1.58 +
+        (p.crouch ? 1.16 : 1.58) +
         (p.y || 0) +
         this.jump +
         Math.tan(this.pitch) * Math.hypot(dx, dz);
@@ -700,7 +708,7 @@ export class Match {
       if (!(a.changeAt > this.clock)) {
         a.changeAt = this.clock + (0.48 + Math.random() * 0.92) / tempo;
         a.strafe = Math.random() < 0.18 ? 0 : Math.random() < 0.5 ? -1 : 1;
-        a.preferred = 4 + Math.random() * 5;
+        a.preferred = [6, 9, 4, 7][a.id % 4] + Math.random() * 1.6;
       }
       let nearest = Infinity;
       for (const b of this.all) {
@@ -753,6 +761,7 @@ export class Match {
     );
     const speed =
       dt *
+      (1 + Math.max(-0.08, Math.min(0.1, (this.me.k - this.me.d) * 0.016))) *
       (a.slow > this.clock ? 0.65 : 1) *
       (this.bio ? 1.42 + 0.3 * this.wave + 0.36 * lv : 2.85) *
       (a.runner ? 1.6 : a.boss ? 0.88 : 1) *
@@ -780,6 +789,8 @@ export class Match {
         : !this.bio && d < 3
           ? -speed * 0.72
           : 0;
+    a.crouch =
+      !this.bio && visible && a.id % 4 === 1 && d > 6 && d < 13 && !a.recover;
     const side =
       !visible || goal !== b
         ? 0
@@ -799,11 +810,15 @@ export class Match {
         sz += (a.z - other.z) * factor;
       }
     }
-    this.move(
-      a,
-      Math.sin(angle) * step + Math.cos(angle) * side + sx,
-      -Math.cos(angle) * step + Math.sin(angle) * side + sz,
-    );
+    const k = 1 - Math.exp(-dt * 15);
+    const crawl = a.crouch ? 0.55 : 1;
+    a.vx =
+      (a.vx || 0) * (1 - k) +
+      (k * crawl * (Math.sin(angle) * step + Math.cos(angle) * side)) / dt;
+    a.vz =
+      (a.vz || 0) * (1 - k) +
+      (k * crawl * (-Math.cos(angle) * step + Math.sin(angle) * side)) / dt;
+    this.move(a, a.vx * dt + sx, a.vz * dt + sz);
     if (
       goal !== a &&
       !a.recover &&
@@ -862,10 +877,13 @@ export class Match {
     this.cool = Math.max(0, this.cool - dt);
     if (this.reload > 0 && (this.reload = Math.max(0, this.reload - dt)) === 0)
       this.ammo[this.slot] = this.gun.cap;
+    a.crouch = !!input.crouch && !a.air && !this.jump;
     const x = input.x || 0,
       z = input.z || 0,
       s =
         (dt *
+          (a.crouch ? 0.52 : 1) *
+          (a.surge > this.clock ? 1.12 : 1) *
           (a.slow > this.clock ? 0.65 : 1) *
           (a.buff === 1 ? 1.12 : 1) *
           (a.full

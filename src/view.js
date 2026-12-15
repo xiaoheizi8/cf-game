@@ -1,3 +1,5 @@
+import { observe } from "./echo";
+import { orbital } from "./orbital";
 import { horizon } from "./horizon.js";
 import { contactShadows, practicals } from "./scenery.js";
 import { FrameBudget } from "./playback.js";
@@ -603,6 +605,92 @@ export function weapon(w, compact = false, hand = 0) {
       }
     }
   }
+  if (!compact && w.cap) {
+    if ([0, 1, 2, 8].includes(w.id)) {
+      b(0, 0.078, 0.18, 0.124, 0.025, 0.156, 0x0d1823, 0, 0, 0, 0.007);
+      for (const s of [-1, 1]) {
+        b(
+          0.062 * s,
+          0.078,
+          0.166,
+          0.011,
+          0.018,
+          0.13,
+          0x7897ab,
+          0,
+          0,
+          0,
+          0.004,
+        );
+        b(0.054 * s, 0.089, 0.162, 0.006, 0.005, 0.094, a);
+        for (let j = 0; j < 3; j++)
+          b(0.061 * s, 0.078, 0.246 + j * 0.022, 0.014, 0.012, 0.012, 0xfab447);
+      }
+      b(0, 0.082, 0.214, 0.097, 0.012, 0.085, 0x182739);
+      for (let j = 0; j < 4; j++)
+        b(
+          0,
+          0.089,
+          0.199 + 0.015 * j,
+          0.083 - j * 0.012,
+          0.003,
+          0.005,
+          j === 0 ? a : 0x5d7485,
+        );
+      b(0, 0.05, 0.086, 0.144, 0.095, 0.038, 0x112143, 0, 0, 0, 0.01);
+      for (let j = 0; j < 4; j++)
+        b(
+          0,
+          0.045 + 0.011 * j,
+          0.106,
+          0.084,
+          0.005,
+          0.004,
+          j === 3 ? a : 0x3b5267,
+        );
+    }
+    const light = [0x33fafa, 0xffab30, 0x98ff67, 0xff7449, 0xc695ff][
+      Math.abs(w.id) % 5
+    ];
+    for (const s of [-1, 1]) {
+      b(
+        s * 0.061,
+        0.014,
+        -0.048,
+        0.028,
+        0.09,
+        0.235,
+        0x112132,
+        0.08,
+        0,
+        0,
+        0.009,
+      );
+      b(s * 0.071, 0.048, -0.061, 0.015, 0.012, 0.19, light, 0.08);
+      for (let j = 0; j < 6; j++) {
+        b(
+          s * 0.077,
+          0.003,
+          -0.13 + j * 0.033,
+          0.008,
+          0.046,
+          0.022,
+          0x4f5e78,
+          -0.43,
+        );
+        b(
+          s * 0.082,
+          0.007,
+          -0.13 + j * 0.033,
+          0.005,
+          0.026,
+          0.009,
+          light,
+          -0.43,
+        );
+      }
+    }
+  }
   const item = build();
   if (w === edge && hand) item.geometry.translate(-hand * 0.31, 0, 0);
   if (!compact) {
@@ -769,7 +857,7 @@ export function rehearsal(canvas, profile, w, skin, heavy, slow) {
   const rim = new T.DirectionalLight(0x7fdfff, 3.6);
   rim.position.set(1, 2, -3);
   scene.add(rim);
-  const a = { id: 0, held: w.id, x: 0, z: 0, ...profile };
+  const a = { id: 0, held: w.id, skin, x: 0, z: 0, ...profile };
   const group = actor(!!a.team, true, a);
   group.children[3].visible = false;
   group.add(new T.Group());
@@ -1468,6 +1556,7 @@ export async function arena(canvas, game, phase) {
   }
   await phase(1);
   const weather = field(scene, game);
+  const district = orbital(scene, game, model);
   contactShadows(scene, game.world?.walls ?? game.boxes);
   if (game.opts.quality) practicals(scene, game.opts.map);
   await phase(2);
@@ -1496,8 +1585,20 @@ export async function arena(canvas, game, phase) {
     new T.MeshBasicMaterial({ color: 0xffd355 }),
   );
   arms.add(flash);
+  const cell = new T.Mesh(
+    new T.OctahedronGeometry(0.061),
+    new T.MeshBasicMaterial({ color: 0x33f7ff }),
+  );
+  cell.scale.y = 1.65;
+  arms.add(cell);
+  const meter = new T.Mesh(
+    new T.BoxGeometry(0.087, 0.004, 0.06),
+    new T.MeshBasicMaterial({ color: 0x4dfcff }),
+  );
+  arms.add(meter);
   preload();
   const hands = gloves(model);
+  if (game.opts.skin) for (const hand of hands) finish(hand, game.opts.skin);
   const anchor = new T.Vector3();
   arms.add(...hands);
   const bots = new Map(),
@@ -1507,6 +1608,7 @@ export async function arena(canvas, game, phase) {
     viewProjection = new T.Matrix4(),
     bounds = new T.Sphere(new T.Vector3(), 2.25);
   const gentle = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let lastClip;
   let visualFov = 72,
     lean = 0;
   const crowd = game.opts.online && game.all.length >= 24;
@@ -1566,14 +1668,21 @@ export async function arena(canvas, game, phase) {
       shadowAt = now + (resolution < 0.8 ? 460 : crowd ? 240 : 150);
     }
     const p = game.me,
-      t = game.renderTime ?? game.clock;
+      clip = game.echo?.clip,
+      actors = clip?.actors ?? game.all,
+      t = clip?.time ?? game.renderTime ?? game.clock;
     const dt = ms / 1000;
+    if (lastClip !== clip) {
+      gaits.clear();
+      lastClip = clip;
+      for (const b of bots.values()) b.userData.down = null;
+    }
     lastFrame = now;
-    for (const a of game.all) {
+    for (const a of actors) {
       const gait = gaits.get(a.id) || {};
       gaits.set(a.id, advance(gait, a, dt));
     }
-    const watch = p.out ? game.all.find((a) => a.team && !a.dead) : null;
+    const watch = clip?.watch ?? (p.out ? observe(game) : null);
     const steps = gaits.get(p.id);
     const moving = gentle || watch || p.dead || game.scoped ? 0 : steps.weight;
     lean += (-steps.side * moving * 0.009 - lean) * (1 - Math.exp(-12 * dt));
@@ -1583,25 +1692,28 @@ export async function arena(canvas, game, phase) {
     camera.position.set(
       watch?.x ?? p.x,
       watch
-        ? height(watch) + 1.68
-        : height(p) + (p.dead ? 0.65 : 1.58) + bounce,
+        ? height(watch) + 1.58 - 0.42 * gaits.get(watch.id).crouch
+        : height(p) + (p.dead ? 0.65 : 1.58 - 0.42 * steps.crouch) + bounce,
       watch?.z ?? p.z,
     );
     camera.rotation.set(
-      watch ? 0 : game.pitch,
+      watch ? watch.pitch || 0 : game.pitch,
       -(watch?.yaw ?? p.yaw),
       lean,
       "YXZ",
     );
     battleFx?.(t);
-    const targetFov =
-      p.rush > t
-        ? 81
-        : game.zoom > 1
-          ? T.MathUtils.radToDeg(
-              2 * Math.atan(Math.tan(Math.PI / 5) / game.zoom),
-            )
-          : 72;
+    const targetFov = clip
+      ? 72
+      : p.awakening > t && !gentle
+        ? 72 + 9 * Math.sin(Math.PI * Math.min(1, (p.awakening - t) / 1.4))
+        : p.rush > t
+          ? 81
+          : game.zoom > 1
+            ? T.MathUtils.radToDeg(
+                2 * Math.atan(Math.tan(Math.PI / 5) / game.zoom),
+              )
+            : 72;
     visualFov =
       game.scoped || gentle || visualFov < 71
         ? targetFov
@@ -1616,8 +1728,9 @@ export async function arena(canvas, game, phase) {
       ),
     );
     weather?.(t);
+    district(t, gaits);
     fx(
-      game.all.filter((a) => !hidden(p, a, t)),
+      actors.filter((a) => !hidden(p, a, t)),
       t,
     );
     trails(t);
@@ -1628,8 +1741,8 @@ export async function arena(canvas, game, phase) {
     });
     for (const b of bots.values()) b.visible = false;
     let rigsLeft = crowd ? 3 : 8;
-    for (let i = 1; i < game.all.length; i++) {
-      const a = game.all[i];
+    for (let i = clip ? 0 : 1; i < actors.length; i++) {
+      const a = actors[i];
       bounds.center.set(a.x, height(a) + 1.15, a.z);
       if (watch === a || hidden(p, a, t) || !frustum.intersectsSphere(bounds))
         continue;
@@ -1666,7 +1779,7 @@ export async function arena(canvas, game, phase) {
       let label = bot.children[5];
       label.visible =
         (game.opts.online &&
-          (!a.bot || a.carrier || a.hunter || distance < 8)) ||
+          (!a.bot || a.carrier || a.hunter || (distance < 8 && t >= 20))) ||
         a.boss ||
         a.runner ||
         a.hitUntil + 1.5 > t;
@@ -1733,7 +1846,7 @@ export async function arena(canvas, game, phase) {
       if (b.parent && !b.visible) b.removeFromParent();
     renderer.clear();
     renderer.render(scene, camera);
-    if (p.dead || game.scoped) return;
+    if (p.dead || game.scoped || clip) return;
     const w = game.gun;
     const dual = paired(w.id);
     if (!guns.has(w.id)) {
@@ -1777,6 +1890,13 @@ export async function arena(canvas, game, phase) {
       drawBlade(!w.cap && parts[i], w, p, t, offset, bob, sway, drawIn),
     );
     flash.visible = false;
+    const inspect =
+      game.inspectAt == null || game.aim || game.reload
+        ? 0
+        : Math.sin(
+            Math.PI * T.MathUtils.clamp((t - game.inspectAt) / 1.85, 0, 1),
+          ) ** 2;
+    cell.visible = meter.visible = false;
     if (w.cap) {
       gun.position.set(
         0.245 * offset + sway,
@@ -1791,9 +1911,24 @@ export async function arena(canvas, game, phase) {
         (w.id === 12 || w.id === 13 ? 0.044 : 0.085) +
           kick * (w === barrett ? 0.104 : 0.049) +
           load * 0.6,
-        0.14,
-        -0.07 - load * 0.74,
+        0.14 + load * 0.11 * (w.id % 3),
+        -0.07 - load * (0.58 + 0.08 * Math.abs(w.id % 4)),
       );
+      gun.position.x -= inspect * 0.18;
+      gun.position.y += inspect * 0.14;
+      gun.position.z -= inspect * (w === barrett ? 0.28 : 0.17);
+      gun.rotation.y += inspect * 0.85;
+      gun.rotation.z += inspect * 0.65;
+      gun.rotation.x += 0.011 * (w.id % 4) * kick;
+      if (load > 0.12) {
+        cell.visible = true;
+        cell.position.copy(gun.position);
+        cell.position.x -= 0.115 * load;
+        cell.position.y += load * 0.22;
+        cell.rotation.set(t * 6, t * 3, load * 3);
+        cell.scale.x = cell.scale.z = load;
+        cell.material.color.set(w.color);
+      }
       flash.visible = p.flash > t && kick > 0.57 && !game.reload;
       flash.material.color.set(w === barrett ? 0xff6848 : 0xffd355);
       flash.scale.setScalar(w === barrett ? 2 : 1);
@@ -1812,6 +1947,21 @@ export async function arena(canvas, game, phase) {
       gun.position.y -= 0.21 * drawIn;
       gun.rotation.z += 0.55 * drawIn + sway * 1.4 - stride.side * pace * 0.048;
       gun.rotation.x += 0.07 * stride.landing - (stride.air ? 0.045 : 0);
+      if ([0, 1, 2, 8].includes(w.id)) {
+        meter.visible = true;
+        const f = game.reload
+          ? 1 - game.reload / w.load
+          : T.MathUtils.clamp(game.ammo[game.slot] / w.cap, 0, 1);
+        meter.scale.x = Math.max(0.025, f);
+        meter.position
+          .set((f - 1) * 0.043, 0.093, 0.143)
+          .applyQuaternion(gun.quaternion)
+          .add(gun.position);
+        meter.quaternion.copy(gun.quaternion);
+        meter.material.color.set(
+          f < 0.22 ? 0xff4a14 : game.reload ? 0xffbf3c : 0x36eaff,
+        );
+      }
     }
     if (w.cap && [8, 11, 12, 13, -3, -4].includes(w.id)) {
       gun.material.emissive
@@ -1819,6 +1969,13 @@ export async function arena(canvas, game, phase) {
         .multiplyScalar(0.028 + 0.018 * Math.sin(4 * t) + 0.23 * kick);
     }
 
+    if (!w.cap && inspect)
+      for (const part of parts)
+        if (part) {
+          part.position.y += 0.09 * inspect;
+          part.rotation.z += inspect * 0.45;
+          part.rotation.y += inspect * 0.27;
+        }
     hands.forEach((hand, i) => {
       const side = i ? 1 : -1;
       hand.visible = i === 1 || dual || w.slot === 0;
@@ -1838,8 +1995,8 @@ export async function arena(canvas, game, phase) {
         }
         hand.rotation.set(
           i ? 0.55 : 0.43 + load * 0.52,
-          i ? 0.19 : -0.64,
-          i ? 0.45 - load * 0.55 : -0.64 + load * 0.5,
+          (i ? 0.19 : -0.64) + 0.78 * inspect,
+          (i ? 0.45 - load * 0.55 : -0.64 + load * 0.5) + 0.54 * inspect,
         );
       } else {
         const blade = parts[i];

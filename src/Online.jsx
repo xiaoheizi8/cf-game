@@ -15,7 +15,8 @@ export function Online({ data, exit, save, quick, set }) {
     [fill, chooseFill] = useState(true),
     [copied, copy] = useState(false);
   const socket = useRef(),
-    timer = useRef();
+    timer = useRef(),
+    retry = useRef();
   const send = (packet) => {
     if (socket.current?.readyState === WebSocket.OPEN)
       socket.current.send(JSON.stringify(packet));
@@ -23,7 +24,8 @@ export function Online({ data, exit, save, quick, set }) {
   useEffect(
     () => () => {
       clearTimeout(timer.current);
-      socket.current?.close();
+      clearTimeout(retry.current);
+      socket.current?.close(1000);
       socket.current = null;
     },
     [],
@@ -31,8 +33,8 @@ export function Online({ data, exit, save, quick, set }) {
   useEffect(() => {
     if (quick) connect("create", true);
   }, []);
-  function connect(op, auto = false) {
-    if (busy) return;
+  function connect(op, auto = false, previous = null, attempt = 0) {
+    if (busy && !previous) return;
     const ws = new WebSocket(
       (location.protocol === "https:" ? "wss://" : "ws://") +
         location.host +
@@ -42,31 +44,46 @@ export function Online({ data, exit, save, quick, set }) {
     warn("");
     wait(true);
     timer.current = setTimeout(() => ws.close(), 6500);
-    let link;
+    let link = previous;
     ws.onopen = () =>
-      send({
-        op,
-        code,
-        map: data.map,
-        size: data.size,
-        variant: data.variant,
-        strain: data.strain,
-        trinket: data.trinket,
-        fill,
-        level: data.level,
-        tempo: data.tempo,
-        packs: data.packs,
-        pack: data.pack,
-        loadout: data.loadout,
-        name: data.name,
-        touch: matchMedia("(pointer: coarse)").matches,
-      });
+      send(
+        previous
+          ? { op: "resume", code: link.code, id: link.id, token: link.token }
+          : {
+              op,
+              rounds: 3,
+              reconnect: true,
+              code,
+              map: data.map,
+              size: data.size,
+              variant: data.variant,
+              strain: data.strain,
+              skin: data.skin,
+              trinket: data.trinket,
+              fill,
+              level: data.level,
+              tempo: data.tempo,
+              packs: data.packs,
+              pack: data.pack,
+              loadout: data.loadout,
+              name: data.name,
+              touch: matchMedia("(pointer: coarse)").matches,
+            },
+      );
     ws.onmessage = (e) => {
       if (socket.current !== ws) return;
       const m = JSON.parse(e.data);
       clearTimeout(timer.current);
       wait(false);
       if (m.op === "error") {
+        if (previous && link?.reconnecting) {
+          socket.current = null;
+          ws.close(1000);
+          play(null);
+          setRoom(null);
+          warn(m.message);
+          return;
+        }
         warn(m.message);
         if (!room && !link) {
           socket.current = null;
@@ -74,16 +91,37 @@ export function Online({ data, exit, save, quick, set }) {
         }
       }
       if (m.op === "room") {
-        link ??= { id: m.id, map: m.map, code: m.code, send };
+        link ??= { id: m.id, map: m.map, code: m.code, token: m.token, send };
         setRoom(m);
+        if (link.waitingNext) {
+          link.waitingNext = false;
+          link.finished = true;
+          play(null);
+          send({ op: "ready" });
+        }
         if (auto) {
           auto = false;
           send({ op: "start" });
         }
         warn("");
       }
+      if (m.op === "resumed") {
+        attempt = 0;
+        link.reconnecting = false;
+        if (m.state.round?.number !== link.first.round?.number) {
+          m.op = "start";
+        } else if (link.receive) link.receive(m.state);
+        else link.pending.push(m.state);
+      }
       if (m.op === "start") {
-        link = { ...link, first: m.state, receive: null, pending: [] };
+        link = {
+          ...link,
+          finished: false,
+          waitingNext: false,
+          first: m.state,
+          receive: null,
+          pending: [],
+        };
         play(link);
       }
       if (m.op === "state") {
@@ -91,10 +129,24 @@ export function Online({ data, exit, save, quick, set }) {
         else link.pending.push(m);
       }
     };
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       if (socket.current !== ws) return;
       clearTimeout(timer.current);
       wait(false);
+      if (
+        event.code !== 1000 &&
+        link?.first &&
+        link.token &&
+        !link.finished &&
+        attempt < 6
+      ) {
+        link.reconnecting = true;
+        retry.current = setTimeout(
+          () => connect("resume", false, link, attempt + 1),
+          Math.min(1700, 300 * (attempt + 1)),
+        );
+        return;
+      }
       setRoom(null);
       play(null);
       warn("连接已断开，请确认房间服务已启动后重试。");
@@ -103,6 +155,7 @@ export function Online({ data, exit, save, quick, set }) {
   if (match)
     return (
       <Battle
+        key={match.first.round?.number ?? 1}
         options={{ ...data, online: true, mode: 2, map: match.map }}
         link={match}
         save={(r) => save({ ...r, online: true, variant: match.first.variant })}
@@ -132,7 +185,7 @@ export function Online({ data, exit, save, quick, set }) {
           <>
             <p>
               全员人类开局，准备 20 秒后随机选出 {mothers(data.size)}{" "}
-              名母体。人类坚持 100 秒获胜。
+              名母体。每回合坚持 100 秒，三回合累计积分。
             </p>
             <VariantPicker data={data} set={set} />
             <details className="guide">

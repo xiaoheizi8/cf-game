@@ -27,6 +27,7 @@ export function fillRoster(roster, size, tempo = 1, level = 1) {
       name: "AI·" + String(id + 1).padStart(2, "0"),
       loadout: kits[id % kits.length],
       bot: true,
+      skin: id % 4,
       trinket: id % 3,
       strain: id % 6,
       level,
@@ -43,8 +44,21 @@ export function direct(c, match, dt) {
     p = sim.me,
     t = match.clock,
     brain = (c.brain ??= { next: 0, roam: 0, shot: 0 });
-  const rank = sim.opts.level;
-  const rate = pace(sim.opts.tempo) * (0.84 + 0.16 * rank);
+  const style = p.id % 4;
+  const leader = match.units.find((u) => !u.bot);
+  const edge = leader ? leader.k - leader.d : 0;
+  const rank = Math.min(
+    3,
+    Math.max(
+      0,
+      sim.opts.level +
+        (match.started && t > 36
+          ? Math.max(-0.36, Math.min(0.36, edge * 0.07))
+          : 0),
+    ),
+  );
+  const instinct = [0.94, 1.07, 1, 0.91][style];
+  const rate = pace(sim.opts.tempo) * (0.84 + 0.16 * rank) * instinct;
   if (
     t >= brain.next ||
     brain.team !== p.team ||
@@ -53,6 +67,23 @@ export function direct(c, match, dt) {
   ) {
     brain.team = p.team;
     brain.next = t + (0.17 + Math.random() * 0.2) / rate;
+    if (!brain.checked || t >= brain.checked) {
+      brain.checked = t + 1.1 + match.random() * 0.65;
+      brain.mate = null;
+      let score = Infinity;
+      for (const mate of match.units) {
+        if (mate === p || mate.dead || mate.team !== p.team) continue;
+        const d = dist(mate, p);
+        const priority = d + (mate.bot ? 2 : 0) - (mate.hunter ? 4 : 0);
+        if (d > 3 && d < 16 && priority < score) {
+          score = priority;
+          brain.mate = mate;
+        }
+      }
+      brain.look = (match.random() - 0.5) * 0.82;
+      if (!match.started && style === 3 && match.random() < 0.3)
+        brain.rest = t + 0.36 + match.random() * 0.48;
+    }
     let target = null,
       best = Infinity;
     const mist = fogged(p, match.progress.clouds, t);
@@ -67,6 +98,7 @@ export function direct(c, match, dt) {
           continue;
         const cost =
           dist(a, p) +
+          (p.team ? (match.focus?.get(a.id) || 0) * 0.9 : 0) +
           (clear(a, p, sim.boxes) ? 0 : 11) +
           (a.shield > 0 ? 4 : 0) -
           (a.hp < a.max * 0.28 ? rank : 0) -
@@ -80,6 +112,18 @@ export function direct(c, match, dt) {
     if (o?.type === "device" && p.id % 4 === 1 && best > 4) target = o;
     if (target !== brain.foe)
       brain.shot = t + (0.14 + Math.random() * 0.27) / rate;
+    if (brain.focusId != null) {
+      match.focus.set(
+        brain.focusId,
+        Math.max(0, (match.focus.get(brain.focusId) || 0) - 1),
+      );
+      brain.focusId = null;
+    }
+    if (p.team && target && !target.type) {
+      match.focus ??= new Map();
+      brain.focusId = target.id;
+      match.focus.set(target.id, (match.focus.get(target.id) || 0) + 1);
+    }
     brain.foe = target;
     if (t > brain.roam || !brain.goal || dist(p, brain.goal) < 1.6) {
       const climb = sim.world && !match.started && p.id % 3 === 0 && t < 15;
@@ -119,16 +163,43 @@ export function direct(c, match, dt) {
           (!p.team && p.hp < 50 && med?.ready <= t && dist(p, med) < 8
             ? med
             : null));
-    const goal = brain.pickup || target || brain.goal;
-    if (sim.world && t > (brain.stuckAt || 0)) {
+    const mate = brain.mate;
+    const regroup =
+      !p.team &&
+      !p.hunter &&
+      style === 0 &&
+      mate &&
+      !mate.dead &&
+      !mate.team &&
+      best > 6 &&
+      dist(p, mate) > 5;
+    if (style === 1 && !p.team && best > 6 && !brain.pickup)
+      brain.pickup = sim.drops.find(
+        (d) => d.ready <= t && dist(d, p) < 12 && d.type !== 0,
+      );
+    const goal =
+      brain.pickup || (regroup ? mate : null) || target || brain.goal;
+    brain.gather = !!regroup;
+    brain.crouch =
+      style === 3 &&
+      target &&
+      best > 8 &&
+      best < 17 &&
+      !p.team &&
+      !p.hunter &&
+      clear(p, target, sim.boxes) &&
+      !brain.pickup;
+    if (t > (brain.stuckAt || 0)) {
       if (
         brain.last &&
         dist(p, brain.last) < 0.35 &&
         dist(p, goal) > 2 &&
         brain.node !== p
       ) {
-        sim.guide.reset(p);
-        brain.escape = t + 0.4;
+        sim.guide.reset?.(p);
+        brain.escape = t + 0.55;
+        brain.sign *= -1;
+        brain.roam = 0;
       }
       brain.last = { x: p.x, z: p.z, y: p.y };
       brain.stuckAt = t + 1.6;
@@ -148,13 +219,15 @@ export function direct(c, match, dt) {
   const melee = !!(p.team || p.hunter),
     d = seen ? dist(p, b) : Infinity;
   const aim = seen ? b : brain.node;
-  const heading = Math.atan2(aim.x - p.x, p.z - aim.z);
+  const heading =
+    Math.atan2(aim.x - p.x, p.z - aim.z) + (seen ? 0 : (brain.look || 0) * 0.6);
   const angle = turn(p.yaw, heading);
   const yaw =
     p.yaw +
     Math.sign(angle) * Math.min(Math.abs(angle), dt * (melee ? 6 : 4) * rate);
   let goal = brain.node;
-  const directly = !brain.pickup && seen && clear(p, b, sim.boxes, 0.42);
+  const directly =
+    !brain.gather && !brain.pickup && seen && clear(p, b, sim.boxes, 0.42);
   if (directly) goal = b;
   const path = Math.atan2(goal.x - p.x, p.z - goal.z) - yaw;
   const step =
@@ -166,12 +239,20 @@ export function direct(c, match, dt) {
           ? d > 1.4
             ? 1
             : 0
-          : d < 7
+          : d < [6, 7, 5, 9][style]
             ? -1
-            : d > 14
+            : d > [13, 15, 10, 16][style]
               ? 0.64
               : 0;
-  const side = directly && !melee ? 0.64 * brain.sign : 0;
+  const side = directly
+    ? melee
+      ? d > 3 && d < 9 && style === 2
+        ? 0.4 * brain.sign
+        : 0
+      : brain.crouch
+        ? 0.12 * brain.sign
+        : 0.64 * brain.sign
+    : 0;
   let dx =
       Math.sin(path) * step +
       side +
@@ -216,12 +297,17 @@ export function direct(c, match, dt) {
           ? 0.4
           : 0.14 + Math.random() * 0.13);
   if (fire && melee && d < 1.95 && Math.random() < 0.23) sim.heavy();
+  const ease = 1 - Math.exp(-dt * (melee ? 16 : 12));
+  if (brain.rest > t && !seen) dx = dz = 0;
+  brain.dx = (brain.dx || 0) + (dx - (brain.dx || 0)) * ease;
+  brain.dz = (brain.dz || 0) + (dz - (brain.dz || 0)) * ease;
   c.at = t;
   c.input = {
     jump: !directly && brain.escape > t,
     yaw,
-    x: dx * speed,
-    z: dz * speed,
+    x: brain.dx * speed,
+    z: brain.dz * speed,
+    crouch: !!brain.crouch,
     fire,
     pitch: seen
       ? Math.atan2(

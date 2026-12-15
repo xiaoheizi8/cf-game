@@ -1,6 +1,7 @@
 import { combatScale, promote, profiles } from "../src/balance.js";
 import { updateWorld } from "../src/world.js";
 import { Progression, notify, grow } from "./progression.js";
+import { selectCarriers } from "../src/series.js";
 import { level, powerBonus, carrierHP, has, attack } from "../src/mutation.js";
 import { fields } from "../src/maps.js";
 import { PREP, END, mothers } from "../src/rules.js";
@@ -46,7 +47,11 @@ export class Infection {
       );
       navigation = sim.guide;
       this.world = sim.world;
-      Object.assign(sim.me, this.spawns[id], { id, bot: !!profile.bot });
+      Object.assign(sim.me, this.spawns[id], {
+        id,
+        bot: !!profile.bot,
+        skin: profile.skin || 0,
+      });
       sim.me.yaw = Math.atan2(-sim.me.x, sim.me.z);
       this.progress.init(sim.me, profile);
       sim.hurt = (a, b, n, critical, kind) =>
@@ -83,6 +88,7 @@ export class Infection {
       jump: !!m.jump,
     };
     if (m.tap && this.started) c.tap = true;
+    c.input.crouch = !!m.crouch;
     if (m.heavy && this.started) c.heavy = true;
     if (Number.isInteger(m.pack)) sim.changePack(m.pack);
     if (m.transform) c.transform = true;
@@ -205,7 +211,15 @@ export class Infection {
     a.k++;
     recordKill(a, this.clock);
     b.d++;
-    this.feed.unshift({ a: a.name, b: b.name, t: this.clock, id: a.id });
+    this.feed.unshift({
+      a: a.name,
+      b: b.name,
+      t: this.clock,
+      id: a.id,
+      victim: b.id,
+      critical,
+      finisher: !!b.team && kind !== "pulse" && !ap.sim.gun.cap,
+    });
     this.feed.length = Math.min(this.feed.length, 4);
     this.progress.gain(a, 40);
     if (!b.team) {
@@ -243,15 +257,29 @@ export class Infection {
     this.clock = Math.round((this.clock + dt) * 1e6) / 1e6;
     if (!this.started && this.clock >= PREP) {
       this.started = true;
-      const pool = [...this.units];
-      for (let i = 0; i < mothers(this.units.length); i++) {
-        const index = Math.floor(this.random() * pool.length);
-        this.convert(pool.splice(index, 1)[0], true);
-      }
+      const picked = selectCarriers(
+        this.units,
+        mothers(this.units.length),
+        this.previousCarriers || [],
+        this.random,
+      );
+      this.initialCarriers = picked.map((p) => p.id);
+      for (const p of picked) this.convert(p, true);
       this.check();
     }
     updateWorld(this.world, this.clock, this.units);
     this.progress.update();
+    if (this.clock >= PREP + 32 && !this.anomaly) {
+      this.anomaly = {
+        kind: this.random() < 0.5 ? "surge" : "repair",
+        until: this.clock + 12,
+      };
+      if (this.anomaly.kind === "repair")
+        for (const p of this.units)
+          if (!p.dead) p.hp = Math.min(p.max, p.hp + Math.ceil(0.15 * p.max));
+    }
+    if (this.anomaly?.kind === "surge" && this.anomaly.until > this.clock)
+      for (const a of this.units) if (!a.dead) a.surge = this.anomaly.until;
     for (const c of this.players.values()) {
       const { sim } = c,
         p = sim.me;
@@ -322,6 +350,7 @@ export class Infection {
         x: +a.x.toFixed(3),
         z: +a.z.toFixed(3),
         yaw: +a.yaw.toFixed(3),
+        pitch: +this.players.get(a.id).sim.pitch.toFixed(3),
         team: a.team,
         strain: a.strain,
         hp: a.hp,
@@ -330,6 +359,8 @@ export class Infection {
         d: a.d,
       };
       for (const field of [
+        "skin",
+        "crouch",
         "dead",
         "y",
         "air",
@@ -384,6 +415,8 @@ export class Infection {
     const { sim, events } = this.players.get(id);
     return {
       op: "state",
+      round: this.round,
+      anomaly: this.anomaly,
       broken: this.world?.broken,
       open: this.world?.open,
       variant: this.progress.variant,

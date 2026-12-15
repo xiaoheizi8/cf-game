@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket } from "ws";
 import { fillRoster } from "./director.js";
-import { randomInt } from "node:crypto";
+import { closeRound, nextRound } from "../src/series.js";
+import { randomBytes, randomInt } from "node:crypto";
 import { Infection, validKit } from "./infection.js";
 import { initial, maps } from "../src/game.js";
 export function attachRooms(server) {
@@ -34,6 +35,7 @@ export function attachRooms(server) {
       send(ws, {
         op: "room",
         code: r.code,
+        token: r.clients.get(id).token,
         map: r.map,
         variant: r.variant,
         size: r.size,
@@ -44,14 +46,61 @@ export function attachRooms(server) {
         members,
       });
   }
+  function start(r) {
+    r.between = 0;
+    const roster = new Map([...r.clients].map(([k, c]) => [k, c.profile]));
+    if (r.fill) fillRoster(roster, r.size, r.tempo, r.level);
+    const match = (r.match = new Infection(
+      roster,
+      r.map,
+      Math.random,
+      r.variant,
+    ));
+    match.previousCarriers = r.series.carriers || [];
+    match.round = {
+      number: r.series.number,
+      total: r.series.total,
+      results: r.series.results,
+    };
+    r.nextFrame = performance.now() + 40;
+    for (const [id, c] of r.clients)
+      send(c.ws, { op: "start", state: match.snapshot(id) });
+  }
   function finish(r) {
     const match = r.match;
+    if (r.between) return;
+    r.series = closeRound(match, r.series);
+    const continuing =
+      r.series.number < r.series.total && (r.fill || r.clients.size === r.size);
+    if (continuing) r.between = performance.now() + 6500;
     for (const [id, c] of r.clients) {
-      send(c.ws, match.snapshot(id));
+      send(c.ws, {
+        ...match.snapshot(id),
+        summary: r.series,
+        nextIn: continuing ? 6.5 : 0,
+      });
       c.ready = false;
     }
-    r.match = null;
-    lobby(r);
+    if (!continuing) {
+      r.match = null;
+      lobby(r);
+    }
+  }
+  function removeSeat(room, id) {
+    room.clients.delete(id);
+    if (!room.clients.size) {
+      rooms.delete(room.code);
+      return;
+    }
+    if (!room.match) {
+      lobby(room);
+      return;
+    }
+    room.match.leave(id);
+    if (room.between) return;
+    if (room.match.units.length === 1 && room.match.winner == null)
+      room.match.winner = room.match.units[0].team;
+    if (room.match.winner != null) finish(room);
   }
   wss.on("connection", (ws) => {
     let room,
@@ -76,6 +125,25 @@ export function attachRooms(server) {
       }
       if (!m || typeof m !== "object") return;
       if (!room) {
+        if (m.op === "resume") {
+          const found = rooms.get(m.code);
+          const seat = found?.clients.get(m.id);
+          if (!seat?.token || m.token !== seat.token || !found.match)
+            return fail("重连窗口已结束");
+          room = found;
+          id = m.id;
+          const prev = seat.ws;
+          seat.ws = ws;
+          seat.expires = 0;
+          if (prev !== ws) prev.close();
+          const state = room.match.snapshot(id);
+          if (room.between)
+            Object.assign(state, {
+              summary: room.series,
+              nextIn: Math.max(0.1, (room.between - performance.now()) / 1000),
+            });
+          return send(ws, { op: "resumed", state });
+        }
         if (!["create", "join"].includes(m.op)) return;
         if (m.op === "create") {
           if (rooms.size >= 100) return fail("房间已满，请稍后再试");
@@ -90,6 +158,7 @@ export function attachRooms(server) {
             level: [0, 1, 2, 3].includes(m.level) ? m.level : 1,
             tempo: [0, 1, 2].includes(m.tempo) ? m.tempo : 1,
             map: Number.isInteger(m.map) && maps[m.map] ? m.map : 0,
+            rounds: m.rounds === 3 ? 3 : 1,
             clients: new Map(),
           };
           rooms.set(code, room);
@@ -109,6 +178,7 @@ export function attachRooms(server) {
         const profile = {
           name,
           tempo: room.tempo,
+          skin: [0, 1, 2, 3].includes(m.skin) ? m.skin : 0,
           trinket: [0, 1, 2, 3, 4].includes(m.trinket) ? m.trinket : 0,
           strain: m.strain,
           packs:
@@ -124,10 +194,17 @@ export function attachRooms(server) {
           loadout: validKit(m.loadout) ? m.loadout : initial.loadout,
           touch: !!m.touch,
         };
-        room.clients.set(id, { ws, profile, ready: true });
+        room.clients.set(id, {
+          ws,
+          profile,
+          ready: true,
+          token: m.reconnect ? randomBytes(20).toString("hex") : undefined,
+        });
         return lobby(room);
       }
+      if (room.clients.get(id)?.ws !== ws) return;
       if (room.match) {
+        if (room.between) return;
         if (m.op === "input") room.match.input(id, m);
         return;
       }
@@ -141,26 +218,20 @@ export function attachRooms(server) {
         [...room.clients.values()].some((c) => !c.ready)
       )
         return fail("纯真人房间需满员，所有玩家准备后才能开始");
-      const roster = new Map([...room.clients].map(([k, c]) => [k, c.profile]));
-      if (room.fill) fillRoster(roster, room.size, room.tempo, room.level);
-      room.match = new Infection(roster, room.map, Math.random, room.variant);
-      room.nextFrame = performance.now() + 40;
-      for (const [uid, c] of room.clients)
-        send(c.ws, { op: "start", state: room.match.snapshot(uid) });
+      room.series = { number: 1, total: room.rounds, results: [], table: [] };
+      start(room);
     });
-    ws.on("close", () => {
-      if (!room) return;
-      room.clients.delete(id);
-      if (!room.clients.size) {
-        rooms.delete(room.code);
+    ws.on("close", (code) => {
+      const seat = room?.clients.get(id);
+      if (!seat || seat.ws !== ws) return;
+      if (seat.token && room.match && code !== 1000 && code !== 1008) {
+        seat.expires = performance.now() + 12000;
+        room.match.input(id, {
+          yaw: room.match.players.get(id)?.sim.me.yaw || 0,
+        });
         return;
       }
-      if (room.match) {
-        room.match.leave(id);
-        if (room.match.units.length === 1 && room.match.winner == null)
-          room.match.winner = room.match.units[0].team;
-        if (room.match.winner != null) finish(room);
-      } else lobby(room);
+      removeSeat(room, id);
     });
   });
   // Timer callbacks can arrive late on Windows. Advance against the monotonic
@@ -168,6 +239,22 @@ export function attachRooms(server) {
   const timer = setInterval(() => {
     const now = performance.now();
     for (const room of rooms.values()) {
+      for (const [id, c] of room.clients)
+        if (c.expires && c.expires <= now) removeSeat(room, id);
+      if (!room.clients.size) continue;
+      if (room.between) {
+        if (now >= room.between) {
+          if (!room.fill && room.clients.size < room.size) {
+            room.match = null;
+            room.between = 0;
+            lobby(room);
+          } else {
+            room.series = nextRound(room.series);
+            start(room);
+          }
+        }
+        continue;
+      }
       const match = room.match;
       if (!match || now < room.nextFrame) continue;
       room.nextFrame = Math.max(room.nextFrame, now - 160);

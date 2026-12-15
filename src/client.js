@@ -31,6 +31,8 @@ export function bindRoom(link, game) {
       game.aim = false;
     }
     Object.assign(game, {
+      round: s.round,
+      anomaly: s.anomaly,
       charge: s.charge,
       variant: s.variant,
       buffs: s.buffs,
@@ -60,6 +62,11 @@ export function bindRoom(link, game) {
       game.emit(type, info);
     }
     if (s.winner != null) {
+      game.summary = s.summary;
+      game.nextIn = s.nextIn;
+      link.waitingNext = !!s.nextIn;
+      game.deadline = performance.now() + (s.nextIn || 0) * 1000;
+      if (!s.nextIn) link.finished = true;
       game.victor = s.winner;
       game.finish(s.personal);
     }

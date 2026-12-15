@@ -1,0 +1,251 @@
+.echoStrip,
+.watchNext,
+.award,
+.relaying,
+.chapter {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 14;
+  color: #ecffff;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  text-shadow: 0 2px 6px #00101c;
+}
+.echoStrip,
+.watchNext,
+.chapter,
+.relaying {
+  background: linear-gradient(90deg, #00122230, #03162ded 18% 82%, #00122230);
+  padding: 8px 32px;
+  letter-spacing: 0.08em;
+  font-size: 14px;
+  border-bottom: 1px solid #51e8ff88;
+}
+.watchNext,
+.echoStrip {
+  bottom: 12%;
+  pointer-events: auto;
+}
+.echoStrip i {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: #5ff3ff;
+}
+.echoStrip button {
+  background: #fff2;
+  border: 1px solid #fff4;
+  padding: 6px 14px;
+  margin-left: 20px;
+}
+.relaying {
+  top: 40%;
+  color: #ffb04a;
+}
+.chapter {
+  top: 16%;
+  color: #ffe3ad;
+}
+.chapter:empty {
+  display: none;
+}
+.award {
+  bottom: 28%;
+  font-size: 21px;
+  color: #ffe7a8;
+  animation: awardIn 1.55s both;
+}
+.award span {
+  display: block;
+  margin: auto;
+  text-align: center;
+  font-size: 40px;
+  line-height: 1;
+  color: white;
+  text-shadow: 0 0 18px #ffae00;
+}
+@keyframes awardIn {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(1.35);
+  }
+  15%,
+  75% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -12px);
+  }
+}
+.ascend,
+.rupture {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  animation: breach 1.35s both;
+  background: radial-gradient(ellipse, transparent 40%, #fa3f1e99);
+}
+.ascend {
+  background:
+    repeating-conic-gradient(
+      from 20deg at center,
+      #6befff00 0 5deg,
+      #80e7ff88 5.1deg 5.4deg
+    ),
+    radial-gradient(ellipse, transparent 40%, #1adfff99);
+  mask-image: radial-gradient(ellipse, transparent 25%, #000 70%);
+}
+@keyframes breach {
+  0%,
+  36% {
+    opacity: 0.9;
+  }
+  22%,
+  100% {
+    opacity: 0;
+  }
+}
+.dialog.endSheet {
+  max-height: 94%;
+  width: min(92vw, 660px);
+  padding: clamp(16px, 3vh, 32px);
+  overflow-y: auto;
+  border-top: 2px solid #76ebff;
+}
+.dialog.endSheet h2 {
+  margin: 6px 0;
+  font-size: clamp(21px, 4vh, 36px);
+}
+.resultStats {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.rankRows {
+  max-height: calc(5 * clamp(24px, 4.5vh, 34px));
+  touch-action: pan-y;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.rankRows > div {
+  padding: 0 12px;
+  height: clamp(24px, 4.5vh, 34px);
+  align-items: center;
+  display: grid;
+  grid-template-columns: 2.2fr 1.4fr 1fr 0.85fr;
+  text-align: right;
+  border-bottom: 1px solid #fff1;
+}
+.rankRows b {
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.rankRows > div:first-child {
+  position: sticky;
+  top: 0;
+  background: #12283b;
+  color: #bed3e2;
+}
+.myPlace {
+  display: flex;
+  justify-content: space-between;
+  background: #0c455a;
+  color: #86fcff;
+  padding: 7px 12px;
+}
+.rankRows .selfRow {
+  background: #11add033;
+  color: #86fcff;
+}
+.roundBar,
+.setScore,
+.winnerTag {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 0;
+}
+.winnerTag {
+  background: linear-gradient(110deg, #78431099, #ffbd2410);
+  padding: 12px;
+  color: #ffe6ac;
+  border-left: 3px solid #ffbe43;
+}
+.setScore {
+  color: #99b4c5;
+  font-size: 12px;
+}
+.roundBar button {
+  padding: 7px 14px;
+  background: #30516b;
+}
+.roundBar strong {
+  color: #91f8ff;
+}
+.touch .duck {
+  position: absolute;
+  right: 110px;
+  bottom: 74px;
+}
+.touch button.examine {
+  order: -1;
+  position: static;
+}
+
+@media (max-height: 630px) {
+  .battle .touch .duck {
+    right: 105px;
+  }
+  .battle .skills.finger {
+    right: calc(3% + 167px);
+  }
+}
+@media (max-height: 550px) {
+  .rankRows {
+    max-height: 72px;
+  }
+  .dialog.endSheet {
+    touch-action: pan-y;
+  }
+  .chapter {
+    font-size: 11px;
+    padding: 3px 20px;
+    top: 18%;
+  }
+  .award {
+    font-size: 15px;
+  }
+  .award span {
+    font-size: 23px;
+  }
+  .resultStats,
+  .endSheet p {
+    font-size: 12px;
+  }
+  .touch .duck,
+  .touch .examine {
+    bottom: 59px;
+  }
+  .dialog.endSheet .actions {
+    position: sticky;
+    bottom: -16px;
+    background: #071429;
+    padding: 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ascend,
+  .rupture {
+    display: none;
+  }
+  .award {
+    animation: none;
+  }
+}

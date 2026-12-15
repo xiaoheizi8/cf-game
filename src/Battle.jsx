@@ -1,3 +1,5 @@
+import { Echo, observe, award } from "./echo";
+import { Results, Cinema } from "./AfterAction";
 import { styleFor } from "./melee.js";
 import { disabled } from "./world.js";
 import { controlStyle } from "./Controls";
@@ -72,11 +74,11 @@ function PackPicker({ g, action }) {
     </div>
   );
 }
-export function tone(name, enabled = true) {
+export function tone(name, enabled = true, voice = 0) {
   if (!enabled || !window.AudioContext) return;
   ctx ??= new AudioContext();
   if (ctx.state === "suspended") ctx.resume().catch(() => {});
-  const [hz, dur, vol] = {
+  const [base, dur, vol] = {
     glass: [2180, 0.26, 0.11],
     awaken: [1450, 0.75, 0.12],
     pulse: [245, 0.45, 0.13],
@@ -100,6 +102,7 @@ export function tone(name, enabled = true) {
     infect: [67, 0.7, 0.095],
     wave: [478, 0.42, 0.07],
   }[name] || [680, 0.07, 0.035];
+  const hz = base * (1 + Math.abs(voice % 15) * 0.038);
   const t = ctx.currentTime,
     o = ctx.createOscillator(),
     g = ctx.createGain();
@@ -342,7 +345,10 @@ function Hud({ g, input }) {
       <div className="buff">
         {net && (
           <span style={{ color: p.team ? "#aaff59" : "#8fd9ff" }}>
-            {roleName(p)} · {g.room}
+            {roleName(p)} ·{" "}
+            {g.round?.total > 1
+              ? "第 " + g.round.number + "/" + g.round.total + " 回合"
+              : g.room}
           </span>
         )}
         {p.power > t && (
@@ -373,7 +379,15 @@ function Hud({ g, input }) {
           (f, i) =>
             t - f.t < 4 && (
               <div key={i} style={{ color: f.me ? "#ffcc42" : "" }}>
-                {f.a} <Skull size={14} /> {f.b}
+                {f.a}{" "}
+                {f.finisher ? (
+                  "终结"
+                ) : f.critical ? (
+                  "暴击"
+                ) : (
+                  <Skull size={14} />
+                )}{" "}
+                {f.b}
               </div>
             ),
         )}
@@ -499,8 +513,20 @@ export default function Battle({ options, exit, save, replay, link }) {
     const game = new Match(
       { ...options, touch, presentation: !!link },
       (type, b) => {
-        tone(type, options.volume);
-        if (type === "wave") return;
+        if (type === "wave") return tone(type, options.volume);
+        if (type === "kill") award(game, b);
+        if (type === "hurt" && b?.hp === 0) game.lastNemesis = b.attacker;
+        if (["load", "switch", "nova", "shot", "wind", "slice"].includes(type))
+          game.inspectAt = null;
+        tone(
+          type,
+          options.volume,
+          type === "kill"
+            ? game.chain || 0
+            : ["load", "shot", "switch", "slice"].includes(type)
+              ? game.gun.id
+              : 0,
+        );
         if (type === "pierce") game.pierce = game.clock + 1.1;
         feedback(game, type, b);
 
@@ -519,6 +545,7 @@ export default function Battle({ options, exit, save, replay, link }) {
         }
       },
     );
+    game.echo = new Echo();
     if (link) game.room = link.code;
     const unbind = link ? bindRoom(link, game) : null;
     let cancelled = false;
@@ -607,6 +634,13 @@ export default function Battle({ options, exit, save, replay, link }) {
         tick((x) => x + 1);
         return;
       }
+      if (k === "KeyX") {
+        if (game.echo.clip) game.echo.skip();
+        else if (game.me.out) observe(game, true);
+        return;
+      }
+      if (k === "KeyI" && !game.me.dead && !game.aim && !game.reload)
+        game.inspectAt = game.clock;
       if (k === "KeyG") game.advanced?.();
       if (/^Digit[456]$/.test(k))
         game.choose?.(game.options?.[Number(k[5]) - 4]);
@@ -620,7 +654,15 @@ export default function Battle({ options, exit, save, replay, link }) {
         game.switch(+k[5] - 1);
       if (k === "KeyQ") game.switch((game.slot + 1) % 3);
     }
-    api.current = { game, input, touch, pause, resume, action };
+    function review() {
+      game.echo.start(game, true);
+      if (game.echo.clip) {
+        game.review = true;
+        last = performance.now();
+        setStatus("review");
+      }
+    }
+    api.current = { game, input, touch, pause, resume, action, review };
     on(window, "blur", pause);
     on(document, "visibilitychange", () => {
       if (document.hidden) pause();
@@ -634,6 +676,10 @@ export default function Battle({ options, exit, save, replay, link }) {
     });
     on(window, "keydown", (e) => {
       if (!view) return;
+      if (game.review) {
+        if (["KeyX", "Escape"].includes(e.code)) game.echo.skip();
+        return;
+      }
       if (!paused && game.bagOpen) {
         e.preventDefault();
         if (!e.repeat) action(e.code);
@@ -727,6 +773,17 @@ export default function Battle({ options, exit, save, replay, link }) {
     on(window, "pointercancel", release);
     function loop(now) {
       frame = requestAnimationFrame(loop);
+      if (game.review) {
+        game.echo.play(Math.min(0.12, (now - last) / 1000));
+        last = now;
+        if (!game.echo.clip) {
+          game.review = false;
+          setStatus("end");
+        }
+        view.draw();
+        tick((x) => x + 1);
+        return;
+      }
       if (paused) return;
       let dt = Math.min(0.12, Math.max(0, (now - last) / 1000));
       last = now;
@@ -736,9 +793,11 @@ export default function Battle({ options, exit, save, replay, link }) {
         x: k("KeyD") - k("KeyA") || input.x || 0,
         z: k("KeyW") - k("KeyS") || input.z || 0,
         run: k("ShiftLeft") || (touch && input.z > 0.94),
+        crouch: k("KeyC") || input.crouch || 0,
         jump: k("Space") || input.jump,
         fire: input.fire,
       };
+      const elapsed = dt;
       while (dt > 0) {
         const step = Math.min(0.025, dt),
           wave = game.wave;
@@ -746,6 +805,14 @@ export default function Battle({ options, exit, save, replay, link }) {
         if (game.wave !== wave) game.waveTime = game.clock + 2;
         dt -= step;
       }
+      if (game.me.dead && touch) {
+        input.fire = false;
+        input.jump = false;
+        input.crouch = false;
+        input.x = input.z = 0;
+        stick = look = null;
+      }
+      if (!game.done) game.echo.step(game, elapsed);
       view.draw();
       sound?.tick(view.gaits);
       if (now - ui > 50) {
@@ -797,7 +864,10 @@ export default function Battle({ options, exit, save, replay, link }) {
   return (
     <div className="battle">
       <canvas ref={canvas} />
-      {status === "play" && g && (
+      {(status === "play" || status === "review") && g && (
+        <Cinema g={g} action={action} link={link} />
+      )}
+      {status === "play" && g && !g.echo.clip && (
         <>
           <Hud g={g} input={input} />
           <Skills g={g} />
@@ -893,6 +963,12 @@ export default function Battle({ options, exit, save, replay, link }) {
                   )}
                 </>
               )}
+              <button className="duck" aria-label="下蹲" {...press("crouch")}>
+                蹲
+              </button>
+              <button className="examine" onClick={() => action("KeyI")}>
+                检视
+              </button>
             </div>
           )}
         </>
@@ -911,9 +987,9 @@ export default function Battle({ options, exit, save, replay, link }) {
           </div>
         </div>
       )}
-      {status !== "play" && status !== "loading" && (
+      {status !== "play" && status !== "review" && status !== "loading" && (
         <div className="overlay">
-          <section className="dialog">
+          <section className={end ? "dialog endSheet" : "dialog"}>
             <small>
               {link ? "多人生化" : modes[options.mode].title}　/　
               {maps[options.map]}
@@ -931,6 +1007,7 @@ export default function Battle({ options, exit, save, replay, link }) {
                     ? "对局仍在进行"
                     : "对局暂停"}
             </h2>
+            {end && <Results g={g} review={api.current.review} />}
             {end ? (
               <p>
                 {link && (
@@ -963,7 +1040,8 @@ export default function Battle({ options, exit, save, replay, link }) {
                 )}
                 {link &&
                   "联机对局不会暂停。人类靠近菱形补给箱即可拾取，感染者使用裂变爪。"}
-                B 打开背包，按 1–6 选择，右键或 V 使用重刀。巴雷特开镜后用 Z
+                C 按住下蹲，I 检视，X 跳过回放或切换观战。B 打开背包，按 1–6
+                选择，右键或 V 使用重刀。巴雷特开镜后用 Z
                 或滚轮变倍，手机点倍率键。
                 <br />
                 {touch
@@ -973,7 +1051,7 @@ export default function Battle({ options, exit, save, replay, link }) {
             )}
             <div className="actions">
               <button onClick={exit}>返回大厅</button>
-              {status !== "error" && (
+              {status !== "error" && !g?.nextIn && (
                 <button className="gold" onClick={end ? replay : resume}>
                   {end ? (link ? "返回房间并准备" : "再来一局") : "继续游戏"}
                 </button>

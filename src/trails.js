@@ -1,5 +1,5 @@
 import * as T from "three";
-import { height } from "./world.js";
+import { height, trace } from "./world.js";
 import { hidden } from "./mutation.js";
 // All streaks, ricochets, material shards and transformation sparks share a single draw call.
 export function streaks(scene, game) {
@@ -28,6 +28,90 @@ export function streaks(scene, game) {
   lines.frustumCulled = false;
   scene.add(lines);
   const prev = new Map();
+  const spark = new T.Color(0x79f5ff),
+    cap = game.opts.quality ? 54 : 18;
+  const marks = new T.InstancedMesh(
+    new T.CircleGeometry(0.077, 9),
+    new T.MeshBasicMaterial({ color: 0x130f21, side: T.DoubleSide }),
+    cap,
+  );
+  marks.count = 0;
+  marks.frustumCulled = false;
+  scene.add(marks);
+  const fakeWorld = {
+    floors: [],
+    solids: game.world ? [] : game.boxes.map((o) => ({ ...o, y: 0, h: 3.05 })),
+  };
+  const stamp = new T.Object3D();
+  let cursor = 0;
+  function localBeam(a, t) {
+    const len = Math.min(62, game.gun.range),
+      v = Math.tan(game.pitch),
+      dx = Math.sin(a.yaw),
+      dz = -Math.cos(a.yaw),
+      y = height(a) + (a.crouch ? 1.08 : 1.5);
+    const tip = {
+      x: a.x + len * dx,
+      y: height(a) + len * v,
+      z: a.z + len * dz,
+      crouch: a.crouch,
+    };
+    const point = {},
+      o = trace(game.world || fakeWorld, a, tip, 0, point);
+    const range = o ? Math.hypot(point.x - a.x, point.z - a.z) : len;
+    const x = a.x + dx * 0.77 - dz * 0.19,
+      z = a.z + dz * 0.77 + dx * 0.19;
+    const total = Math.max(0.1, range - 0.77);
+    spark.set(game.gun.color || 0x7bfeff);
+    spawn(
+      t,
+      x,
+      y - 0.08 + v * 0.77,
+      z,
+      dx * total + dz * 0.19,
+      v * total + 0.08,
+      dz * total - dx * 0.19,
+      spark.clone(),
+      0.096,
+      true,
+    );
+    if (
+      !o ||
+      o.grade ||
+      o.kind === "door" ||
+      o.kind === "glass" ||
+      o.kind === "lift" ||
+      game.hit > t
+    )
+      return;
+    const ax = Math.abs(Math.abs(point.x - o.x) - o.w / 2) < 0.0002;
+    const az = Math.abs(Math.abs(point.z - o.z) - o.d / 2) < 0.0002;
+    const ox = ax ? -Math.sign(dx) * 0.125 : 0,
+      oz = az ? -Math.sign(dz) * 0.125 : 0;
+    stamp.rotation.set(
+      !ax && !az ? Math.PI * 0.5 : 0,
+      ax ? Math.PI * 0.5 : 0,
+      0,
+    );
+    stamp.position.set(
+      point.x + ox,
+      point.y + (ax || az ? 0 : -Math.sign(v) * 0.015),
+      point.z + oz,
+    );
+    stamp.updateMatrix();
+    marks.setMatrixAt(cursor++ % cap, stamp.matrix);
+    marks.count = Math.min(cursor, cap);
+    marks.instanceMatrix.needsUpdate = true;
+    burst(
+      t,
+      stamp.position.x,
+      stamp.position.y,
+      stamp.position.z,
+      game.gun.color || 0xffc463,
+      10,
+      0.84,
+    );
+  }
   let index = 0,
     last = 0,
     broken = 0;
@@ -54,6 +138,8 @@ export function streaks(scene, game) {
     }
   }
   return (t) => {
+    marks.visible = lines.visible = !game.echo?.clip;
+    if (!lines.visible) return;
     for (const f of game.floaters || [])
       if (f.id > last) {
         last = f.id;
@@ -69,7 +155,9 @@ export function streaks(scene, game) {
     for (const a of game.all) {
       const p = prev.get(a.id) || {};
       if (a.dead || hidden(game.me, a, t)) continue;
-      const y = height(a);
+      const y = height(a) - (a.crouch ? 0.42 : 0);
+      if (a === game.me && a.flash > t && a.flash !== p.flash && game.gun.cap)
+        localBeam(a, t);
       if (
         (p.team !== undefined && a.team !== p.team) ||
         (a.awakening > t && a.awakening !== p.awake)
@@ -120,7 +208,9 @@ export function streaks(scene, game) {
       const left = (f.end - t) / f.life,
         age = f.life * (1 - left);
       for (let j = 0; j < 2; j++) {
-        const dt = f.beam ? 1 - left + j * 0.43 : Math.max(0, age - j * 0.041);
+        const dt = f.beam
+          ? Math.min(1, 1 - left + j * 0.43)
+          : Math.max(0, age - j * 0.041);
         const intensity = left * (j ? 0.35 : 2.6);
         positions[written] = f.x + dt * f.u;
         colors[written++] = f.rgb.r * intensity;
