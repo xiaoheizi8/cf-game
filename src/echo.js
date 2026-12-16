@@ -26,6 +26,7 @@ export class Echo {
             z,
             yaw,
             jump,
+            air,
             flash,
             dead,
             boss,
@@ -53,6 +54,7 @@ export class Echo {
             z,
             yaw,
             jump: jump || 0,
+            air,
             dead,
             boss,
             runner,
@@ -70,7 +72,7 @@ export class Echo {
             held: a === me ? g.gun.id : held,
           };
         });
-      this.frames.push({ t, sample });
+      this.frames.push({ t, sample, relay: g.relay ? { ...g.relay } : null });
       while (this.frames.length > 48 || this.frames[0].t < t - 3.1)
         this.frames.shift();
     } else if (!this.death) {
@@ -110,6 +112,7 @@ export class Echo {
     const i = c.frames.findIndex((f) => f.t > c.time);
     const a = c.frames[Math.max(0, i - 1)],
       b = c.frames[i];
+    c.relay = a.relay;
     c.progress = (c.time - c.frames[0].t) / (last.t - c.frames[0].t);
     const f = (c.time - a.t) / (b.t - a.t || 1);
     const map = new Map(b.sample.map((u) => [u.id, u]));

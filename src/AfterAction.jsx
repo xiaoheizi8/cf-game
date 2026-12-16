@@ -1,11 +1,14 @@
 import React, { useState, useEffect } from "react";
+import { relayRanks } from "./relay.js";
 import { standings } from "./series";
 import { observe } from "./echo";
 import "./after.css";
 
 export function Results({ g, review }) {
-  const table =
-    g.summary?.table ?? standings(g.bio ? g.all.filter((a) => !a.team) : g.all);
+  const table = g.hot
+    ? relayRanks(g.all)
+    : (g.summary?.table ??
+      standings(g.bio ? g.all.filter((a) => !a.team) : g.all));
   const rank = table.findIndex((row) => row.id === g.me.id);
   const best = g.summary?.roundMvp ?? table[0];
   const [left, set] = useState(() =>
@@ -35,6 +38,7 @@ export function Results({ g, review }) {
         <div className="winnerTag">
           <b>本回合 MVP　{best.name}</b>
           <span>
+            {g.hot ? best.points + " 秒占点　" : ""}
             {best.k} 击杀　{best.damage} 伤害
           </span>
         </div>
@@ -44,7 +48,7 @@ export function Results({ g, review }) {
           <b>{g.summary ? "累计排名" : "积分排名"}</b>
           <span>击杀 / 阵亡</span>
           <span>伤害</span>
-          <span>积分</span>
+          <span>{g.hot ? "占点 / 秒" : "积分"}</span>
         </div>
         {table.map((p, i) => (
           <div key={p.id} className={g.me.id === p.id ? "selfRow" : ""}>
@@ -64,7 +68,9 @@ export function Results({ g, review }) {
           <b>
             我的排名　{rank + 1} / {table.length}
           </b>
-          <span>{table[rank].points} 分</span>
+          <span>
+            {table[rank].points} {g.hot ? "秒占点" : "分"}
+          </span>
         </div>
       )}
       <div className="roundBar">

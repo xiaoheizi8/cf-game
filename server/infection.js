@@ -1,3 +1,4 @@
+import { supplyWindow } from "./relay.js";
 import { cancelMelee } from "../src/slash.js";
 import { combatScale, promote, profiles } from "../src/balance.js";
 import { updateWorld } from "../src/world.js";
@@ -343,6 +344,7 @@ export class Infection {
 
       if (this.winner != null) break;
     }
+    supplyWindow(this, dt);
     this.check();
   }
   // Share a compact view of other players across every socket for this tick.
@@ -427,6 +429,7 @@ export class Infection {
       op: "state",
       round: this.round,
       anomaly: this.anomaly,
+      relay: this.relay,
       broken: this.world?.broken,
       open: this.world?.open,
       variant: this.progress.variant,

@@ -35,7 +35,17 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { Online } from "./Online";
-import { gear, slots, maps, modes, levels, initial, effects } from "./game";
+import { titleFor, targetScore, sites, rotation } from "./relay.js";
+import {
+  earnedXP,
+  gear,
+  slots,
+  maps,
+  modes,
+  levels,
+  initial,
+  effects,
+} from "./game";
 import { fields, layout, newDrops } from "./maps";
 import Battle, { tone, Radar } from "./Battle";
 import { showcase } from "./view";
@@ -286,11 +296,15 @@ function Records({ data }) {
             <span>
               {a.online
                 ? variants[a.variant]?.[0] || "多人生化"
-                : modes[a.mode].title}
+                : a.hot
+                  ? titleFor(a.mode === 1)
+                  : modes[a.mode].title}
             </span>
             <span>{maps[a.map]}</span>
             <span>
-              {a.k} 击杀 / {a.d} 阵亡
+              {a.hot
+                ? a.hold + " 占点 / " + a.k + " 击杀"
+                : a.k + " 击杀 / " + a.d + " 阵亡"}
             </span>
             <span>{a.seconds}s</span>
             {a.dealt != null && (
@@ -305,7 +319,7 @@ function Records({ data }) {
     </main>
   );
 }
-function Atlas({ map, set }) {
+function Atlas({ map, set, hot }) {
   const field = fields[map],
     size = field.radius * 2;
   return (
@@ -337,6 +351,7 @@ function Atlas({ map, set }) {
           <Radar
             game={{
               radius: field.radius,
+              previewSites: hot ? sites[map] : null,
               boxes: layout(map),
               drops: newDrops(map),
               clock: 0,
@@ -392,7 +407,21 @@ function Popup({ type, close, data, set }) {
           <Guide />
         ) : type === "对战配置" ? (
           <>
-            <Atlas map={data.map} set={set} />
+            <Atlas
+              map={data.map}
+              set={set}
+              hot={data.mode !== 2 && data.zone === 1}
+            />
+            {data.mode !== 2 && (
+              <div className="zoneRules">
+                {choices("胜利条件", "zone", ["击杀计分", "热区争夺"])}
+                <span>
+                  {data.zone === 1
+                    ? `独占每秒 1 分，先到 ${targetScore(data.mode === 1)} 分胜。每 ${rotation} 秒换区。`
+                    : "按击杀数决胜，倒计时结束时分高者胜。"}
+                </span>
+              </div>
+            )}
             {choices("人机难度", "level", levels)}
             {choices("移动频率", "tempo", tempos)}
           </>
@@ -517,7 +546,16 @@ function App() {
     [full, toggle] = useState(isFull),
     [message, notify] = useState("");
   const set = (v) => change((prev) => ({ ...prev, ...v })),
-    m = modes[data.mode];
+    m =
+      data.mode !== 2 && data.zone === 1
+        ? {
+            ...modes[data.mode],
+            title: titleFor(data.mode === 1),
+            en: "ROTATING ZONE",
+            goal: targetScore(data.mode === 1) + " 分",
+            desc: "进入光环独占热区，每秒 1 分。双方同在时停止计分，跟随雷达转移至下一处。",
+          }
+        : modes[data.mode];
   useEffect(() => {
     try {
       localStorage.setItem(storage, JSON.stringify(data));
@@ -545,7 +583,7 @@ function App() {
   const save = (r) =>
     set({
       records: [r, ...data.records].slice(0, 20),
-      xp: data.xp + 10 * r.k + (r.win ? 100 : 30),
+      xp: data.xp + earnedXP(r),
     });
   async function fullscreen() {
     if (!(await setFull(!isFull()))) notify("此浏览器暂不支持全屏");

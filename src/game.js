@@ -1,3 +1,4 @@
+import { relayAt, rotation, tickRelay, insideRelay } from "./relay.js";
 import { stats } from "./balance.js";
 import {
   canStand,
@@ -15,6 +16,11 @@ import { swing, contactDelay } from "./melee.js";
 import { beginSlash, advanceSlash, cancelMelee, inArc } from "./slash.js";
 import { PREP, pace, defaults } from "./rules.js";
 import { activate, cast, edge, strike, vitals, recordKill } from "./combat.js";
+export function earnedXP(result) {
+  return (
+    result.k * 10 + (result.win ? 100 : 30) + (result.hot ? result.hold * 2 : 0)
+  );
+}
 export const modes = [
   {
     title: "团队竞技",
@@ -122,6 +128,7 @@ export const barrett = gear[11];
 export const initial = {
   name: "孤狼",
   mode: 0,
+  zone: 0,
   map: 0,
   level: 1,
   sens: 1,
@@ -210,6 +217,9 @@ function graph(boxes, radius) {
     return next;
   };
 }
+export function guideFor(boxes, radius) {
+  return boxes.world ? meshRoutes(boxes.world) : graph(boxes, radius);
+}
 const names = ["玩家", "雨燕", "方舟", "折光", "雷鸣", "暮色", "零度", "逆流"];
 const starts = [
   [0, 15],
@@ -243,14 +253,15 @@ export class Match {
         : starts.map((pair) => pair.map((n) => (n * this.radius) / 18));
     this.guide = opts.presentation
       ? null
-      : opts.navigation ||
-        (this.world ? meshRoutes(this.world) : graph(this.boxes, this.radius));
+      : opts.navigation || guideFor(this.boxes, this.radius);
     this.bio = opts.mode === 2;
     this.ffa = opts.mode === 1;
     this.wave = 0;
     this.time = 180;
     this.clock = 0;
-    this.score = [0, 0];
+    this.hot = !this.bio && opts.zone === 1;
+    if (this.hot) this.relay = relayAt(opts.map, 0, 0, rotation);
+    this.score = this.ffa && this.hot ? Array(8).fill(0) : [0, 0];
     this.feed = [];
     this.all = [];
     this.slot = 0;
@@ -277,6 +288,7 @@ export class Match {
     const unit = {
       id,
       team: this.ffa ? id : this.bio ? Number(id > 0) : Number(id > 3),
+      hold: 0,
       name: id ? (this.bio ? "感染者 " + id : names[id]) : this.opts.name,
       k: 0,
       d: 0,
@@ -365,7 +377,7 @@ export class Match {
       vx: 0,
       vz: 0,
     });
-    a.slow = a.power = a.energy = 0;
+    a.surge = a.slow = a.power = a.energy = 0;
     if (!a.id) {
       cancelMelee(this);
       this.packUntil = this.opts.online ? PREP : this.clock + (first ? 8 : 5);
@@ -379,6 +391,8 @@ export class Match {
   }
   nextWave() {
     this.wave++;
+    this.beaconAt = this.clock + 4;
+    this.relay = null;
     this.all.length = 1;
     this.me.hp = 100;
     this.spawn(this.me, true);
@@ -571,7 +585,7 @@ export class Match {
       a.k++;
       recordKill(a, this.clock);
       b.dead = this.bio ? 999 : 2.5;
-      if (!this.ffa) this.score[a.team]++;
+      if (!this.ffa && !this.hot) this.score[a.team]++;
       this.feed.unshift({
         a: a.name,
         b: b.name,
@@ -590,13 +604,20 @@ export class Match {
           if (this.wave === 3) this.finish(true);
           else this.intermission = 3;
         }
-      } else if (this.ffa ? a.k >= 12 : this.score[a.team] >= 20)
+      } else if (!this.hot && (this.ffa ? a.k >= 12 : this.score[a.team] >= 20))
         this.finish(a.team === 0);
     } else if (a === this.me) this.emit("hit", info);
   }
   finish(win) {
     this.done = {
       win,
+      ...(this.hot
+        ? {
+            hot: true,
+            hold: this.me.hold,
+            score: [this.score[0], Math.max(...this.score.slice(1))],
+          }
+        : {}),
       dealt: this.me.dealt || 0,
       taken: this.me.taken || 0,
       absorbed: this.me.absorbed || 0,
@@ -747,6 +768,7 @@ export class Match {
     const tempo = pace(this.opts.tempo);
     a.wait -= dt;
     a.think -= dt;
+    if (a.push && a.node !== a && dist(a, a.node) < 0.43) a.think = 0;
     if (a.think <= 0 || a.target?.dead) {
       a.think = (0.17 + 0.055 * (2 - lv) + Math.random() * 0.11) / tempo;
       if (!(a.changeAt > this.clock)) {
@@ -771,13 +793,13 @@ export class Match {
       }
       if (nearest === Infinity) {
         a.target = null;
-        return;
+        if (!this.hot) return;
       }
       // Injured competitors break contact to reach an available medical crate.
       const medical = this.drops[0];
       a.recover =
         !this.bio &&
-        a.hp < 35 &&
+        a.hp < (this.hot ? 20 : 35) &&
         medical.ready <= this.clock &&
         dist(a, medical) < 12;
       if (
@@ -789,15 +811,46 @@ export class Match {
         medical.ready = this.clock + 22;
         a.recover = false;
       }
-      a.node = this.guide(a, a.recover ? medical : a.target);
+      // Two runners per side. One extra teammate retakes a lost site.
+      // In survival, one pursuing unit may break away to power the beacon.
+      const r = this.relay;
+      const slot = a.id % 4;
+      a.push = this.bio
+        ? !!r &&
+          r.claimed == null &&
+          a.id === this.wave &&
+          nearest > 3 &&
+          dist(a, r) < 18
+        : this.hot &&
+          !a.recover &&
+          (!a.target ||
+            (this.ffa
+              ? (a.id + Math.floor(this.clock / rotation)) % 3 !== 0
+              : slot === 1 ||
+                slot === 2 ||
+                (slot === 3 && r.team != null && r.team !== a.team)));
+      if (a.push && insideRelay(a, r, this.boxes, clear)) {
+        a.node = a;
+      } else
+        a.node = this.guide(a, a.recover ? medical : a.push ? r : a.target);
     }
     const b = a.target;
-    if (!b || b.dead) return;
-    const visible = clear(a, b, this.boxes),
-      d = dist(a, b),
-      goal = !a.recover && clear(a, b, this.boxes, 0.425) ? b : a.node;
+    if ((!b || b.dead) && !a.push) return;
+    const visible = b && !b.dead && clear(a, b, this.boxes),
+      d = b ? dist(a, b) : Infinity,
+      goal = a.push
+        ? a.node
+        : !a.recover && clear(a, b, this.boxes, 0.425)
+          ? b
+          : a.node;
     const angle = Math.atan2(goal.x - a.x, a.z - goal.z);
-    const delta = angle - a.yaw;
+    const face =
+      a.push && visible
+        ? Math.atan2(b.x - a.x, a.z - b.z)
+        : goal === a
+          ? a.yaw
+          : angle;
+    const delta = face - a.yaw;
     a.yaw += clamp(
       Math.atan2(Math.sin(delta), Math.cos(delta)),
       -dt * 6,
@@ -807,7 +860,8 @@ export class Match {
       dt *
       (1 + Math.max(-0.08, Math.min(0.1, (this.me.k - this.me.d) * 0.016))) *
       (a.slow > this.clock ? 0.65 : 1) *
-      (this.bio ? 1.42 + 0.3 * this.wave + 0.36 * lv : 2.85) *
+      (a.surge > this.clock ? 1.12 : 1) *
+      (this.bio ? 1.42 + 0.3 * this.wave + 0.36 * lv : a.push ? 4.85 : 2.85) *
       (a.runner ? 1.6 : a.boss ? 0.88 : 1) *
       Math.sqrt(tempo);
     if (this.bio && a.clawAt && this.clock >= a.clawAt) {
@@ -841,7 +895,13 @@ export class Match {
           ? -speed * 0.72
           : 0;
     a.crouch =
-      !this.bio && visible && a.id % 4 === 1 && d > 6 && d < 13 && !a.recover;
+      !this.bio &&
+      visible &&
+      a.id % 4 === 1 &&
+      d > 6 &&
+      d < 13 &&
+      !a.recover &&
+      (!a.push || goal === a);
     const side =
       !visible || goal !== b
         ? 0
@@ -871,12 +931,12 @@ export class Match {
       (k * crawl * (-Math.cos(angle) * step + Math.sin(angle) * side)) / dt;
     this.move(a, a.vx * dt + sx, a.vz * dt + sz);
     if (
-      goal !== a &&
+      (goal !== a || a.push) &&
       !a.recover &&
       visible &&
       Math.cos(delta) > 0.82 &&
       a.wait <= 0 &&
-      d < (this.bio ? 1.55 : 28)
+      d < (this.bio ? 1.55 : a.push && goal !== a ? 7.5 : this.hot ? 15 : 28)
     ) {
       a.wait = this.bio ? 0.83 : 0.43 + Math.random() * 0.35;
       a.shield = 0;
@@ -896,10 +956,19 @@ export class Match {
     this.clock += dt;
     updateWorld(this.world, this.clock, this.all);
     this.time -= dt;
-    if (!this.bio && this.time <= 0) {
-      const diff = this.ffa
-        ? this.me.k - Math.max(...this.all.slice(1).map((b) => b.k))
-        : this.score[0] - this.score[1];
+    if (!this.bio && this.time <= 1e-8) {
+      if (this.hot) {
+        this.clock += this.time;
+        dt = Math.max(0, dt + this.time);
+        this.time = 0;
+        tickRelay(this, dt, clear);
+        if (this.done) return;
+      }
+      const diff = this.hot
+        ? this.score[0] - Math.max(...this.score.slice(1))
+        : this.ffa
+          ? this.me.k - Math.max(...this.all.slice(1).map((b) => b.k))
+          : this.score[0] - this.score[1];
       return this.finish(diff === 0 ? null : diff > 0);
     }
     if (this.intermission > 0 && (this.intermission -= dt) <= 0)
@@ -917,6 +986,7 @@ export class Match {
         if (this.world) fall(this.world, a, this.clock, dt, false);
       }
     }
+    if (!this.done && (this.hot || this.bio)) tickRelay(this, dt, clear);
   }
   control(dt, input) {
     const a = this.me;

@@ -5,6 +5,20 @@ export function meshRoutes(w) {
     nodes = [],
     cache = new WeakMap();
   const key = (x, z) => x + z * 80;
+  // Followers round corners before reaching a node. Do not put a route
+  // exactly on an exposed roof edge where that turn drops a whole floor.
+  const supported = (x, z, y) =>
+    w.floors.some(
+      (f) =>
+        Math.abs(f.x - x) <= f.w / 2 &&
+        Math.abs(f.z - z) <= f.d / 2 &&
+        Math.abs(ground(f, x, z) - y) <= 0.22,
+    );
+  // A ramp's plane is infinite in the formula, but its walkable edge is not.
+  const onRamp = (f, n) =>
+    Math.abs(n.x - f.x) <= f.w / 2 &&
+    Math.abs(n.z - f.z) <= f.d / 2 &&
+    Math.abs(ground(f, n.x, n.z) - n.y) < 0.01;
   const add = (x, z, y, lift = false) => {
     const k = key(x, z),
       column = columns.get(k) || [];
@@ -37,6 +51,14 @@ export function meshRoutes(w) {
           continue;
         const y = ground(o, x, z);
         if (
+          y > 0 &&
+          (!supported(x - 0.4, z, y) ||
+            !supported(x + 0.4, z, y) ||
+            !supported(x, z - 0.4, y) ||
+            !supported(x, z + 0.4, y))
+        )
+          continue;
+        if (
           !w.floors.some((f) => {
             const d = ground(f, x, z) - y;
             return (
@@ -49,9 +71,11 @@ export function meshRoutes(w) {
         )
           add(x, z, y);
       }
+  // A half-metre platform centre still needs integer portals to the deck.
   for (const l of w.lifts)
-    for (let i = -1; i <= 1; i++)
-      for (let j = -1; j <= 1; j++) add(l.x + i, l.z + j, 4, true);
+    for (let x = Math.ceil(l.x - l.w / 2); x <= l.x + l.w / 2; x++)
+      for (let z = Math.ceil(l.z - l.d / 2); z <= l.z + l.d / 2; z++)
+        add(x, z, 4, true);
   for (const n of nodes) {
     for (const [i, j] of [
       [1, 0],
@@ -63,16 +87,27 @@ export function meshRoutes(w) {
         if (
           Math.abs(n.y - v.y) <= 0.56 &&
           (n.y === v.y ||
-            w.floors.some(
-              (f) =>
-                f.grade &&
-                Math.abs(ground(f, n.x, n.z) - n.y) < 0.01 &&
-                Math.abs(ground(f, v.x, v.z) - v.y) < 0.01,
-            ))
+            w.floors.some((f) => f.grade && onRamp(f, n) && onRamp(f, v)))
         )
           n.edges.push(v);
       }
-    if (n.lift) {
+    // A node on the seam can connect to adjacent deck cells, but must not
+    // be used to ride down: the fixed floor would keep supporting the bot.
+    if (
+      n.lift &&
+      w.lifts.some(
+        (l) =>
+          Math.abs(l.x - n.x) < l.w / 2 - 0.4 &&
+          Math.abs(l.z - n.z) < l.d / 2 - 0.4,
+      ) &&
+      !w.floors.some(
+        (f) =>
+          f.y === 4 &&
+          !f.grade &&
+          Math.abs(f.x - n.x) <= f.w / 2 + 0.4 &&
+          Math.abs(f.z - n.z) <= f.d / 2 + 0.4,
+      )
+    ) {
       const base = columns.get(key(n.x, n.z)).find((v) => v.y === 0);
       if (base) {
         base.edges.push(n);
@@ -111,9 +146,17 @@ export function meshRoutes(w) {
     }
     return node;
   }
+  // A pad triggers before reaching its centre. A walking route must either
+  // take its launch edge or skirt the whole trigger instead of crossing it.
+  for (const node of nodes) {
+    const pad =
+      node.y === 0 &&
+      w.pads.find((p) => Math.hypot(p.x - node.x, p.z - node.z) < 1.36);
+    if (pad) node.pad = pad;
+  }
   const prev = new Int32Array(nodes.length),
     q = new Int32Array(nodes.length);
-  function route(start, end) {
+  function route(start, end, avoidPads = true) {
     if (!start || !end) return [];
     prev.fill(-1);
     prev[start.id] = start.id;
@@ -122,10 +165,20 @@ export function meshRoutes(w) {
     for (let i = 0; i < tail && prev[end.id] < 0; i++)
       for (const v of nodes[q[i]].edges) {
         if (prev[v.id] >= 0) continue;
+        const n = nodes[q[i]];
+        if (
+          avoidPads &&
+          n.pad &&
+          n !== start &&
+          v !== end &&
+          v.y === 0 &&
+          (v.x !== n.pad.x || v.z !== n.pad.z)
+        )
+          continue;
         q[tail++] = v.id;
         prev[v.id] = q[i];
       }
-    if (prev[end.id] < 0) return [];
+    if (prev[end.id] < 0) return avoidPads ? route(start, end, false) : [];
     const path = [];
     for (let i = end.id; i !== start.id; i = prev[i]) path.push(nodes[i]);
     return path.reverse();
@@ -166,6 +219,23 @@ export function meshRoutes(w) {
       Math.abs((p.y || 0) - path[0].y) < 0.66
     )
       path.shift();
+    // A pad fires before the runner reaches the target cell. Continue
+    // steering at the destination instead of circling above that cell.
+    if (p.air && p.dy > 0 && p.y > 2.1) {
+      for (let i = 0; i < Math.min(3, path.length - 1); i++) {
+        const from = path[i],
+          to = path[i + 1];
+        if (
+          from.y === 0 &&
+          to.y === 4 &&
+          !to.lift &&
+          Math.hypot(from.x - p.x, from.z - p.z) < 1.6
+        ) {
+          path.splice(0, i + 1);
+          break;
+        }
+      }
+    }
     const n = path[0];
     if (!n) return b;
     if (

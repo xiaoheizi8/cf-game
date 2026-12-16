@@ -119,7 +119,9 @@ function attach(group, asset, a, infected) {
           ? 1.28
           : [0.88, 1, 0.92, 1.35, 0.96, 1.14][strain];
       arm.scale.set(bulk, 1, bulk);
-      bones[side + "Leg"].scale.set(Math.sqrt(bulk), 1, Math.sqrt(bulk));
+      // Keep both axes of the knee's bending plane at unit scale. Scaling
+      // depth here would stretch the entire shin as the knee folds.
+      bones[side + "Leg"].scale.x = Math.sqrt(bulk);
       const horn = bones[side + "Horn"];
       if (horn) {
         const size = a.carrier
@@ -150,7 +152,7 @@ function attach(group, asset, a, infected) {
     }
   }
   group.add(body);
-  return { body, bones, mesh, primary };
+  return { body, bones, mesh, primary, leftLeg: {}, rightLeg: {} };
 }
 // Analytic two-link arm, in spine coordinates. Keep the elbow outside the torso.
 const shine = new T.Color();
@@ -190,7 +192,31 @@ export function pose(group, a, t, infected, near, gait, prop) {
     return;
   }
   if (!near || !asset) {
-    group.children[0].position.y -= 0.32 * (gait.crouch || 0);
+    // The distant model shares body compression and leg direction without IK.
+    const body = group.children[0];
+    const lower =
+      0.32 * gait.crouch + 0.12 * gait.landing + 0.12 * (gait.morph || 0);
+    body.rotation.z = -0.14 * gait.side * gait.weight;
+    body.rotation.x = -0.14 * gait.crouch + 0.12 * gait.hit;
+    // This mesh is authored about ground level. Counter-translate the tilt
+    // around its waist so the distant torso remains centred over the hips.
+    body.position.set(
+      0.89 * Math.sin(body.rotation.z),
+      (group.children[3].visible ? 0.045 : 0) - lower,
+      -0.89 * Math.sin(body.rotation.x),
+    );
+    const step = Math.cos(gait.phase * 2 * Math.PI) * gait.weight;
+    for (let i = 1; i <= 2; i++) {
+      const leg = group.children[i],
+        side = i === 1 ? -1 : 1;
+      leg.position.y = 0.89 - lower;
+      leg.scale.y = 1 - lower / 0.89;
+      leg.rotation.x =
+        -side * step * 0.51 * gait.forward +
+        gait.lift * (gait.lead === side ? 0.45 : -0.25);
+      const lateral = gait.side * side > 0 ? Math.abs(step) : -side * step;
+      leg.rotation.z = 0.22 * lateral * gait.side;
+    }
   }
   if (!asset || (!near && !state.rig)) return;
   const rig = (state.rig ??= attach(group, asset, a, infected));
@@ -200,12 +226,17 @@ export function pose(group, a, t, infected, near, gait, prop) {
   const b = rig.bones,
     phase = gait.phase * 2 * Math.PI;
   const side = gait.side * gait.speed,
-    land = gait.landing;
-  const hit = Math.sin(
-      Math.PI * Math.min(1, Math.max(0, ((a.hitUntil || 0) - t) / 0.14)),
-    ),
+    land = gait.landing,
+    rise = gait.rise,
+    air = gait.lift,
+    pivot = gait.pivot;
+  const hit = gait.hit,
     morph = gait.morph || 0,
     aw = a.awakening > t ? Math.sin((a.awakening - t) * 2.24) : 0;
+  // Compress early in a transformation, then flare the shoulders as it settles.
+  const flare = morph
+    ? morph * Math.sin((Math.PI * 2 * (t - (gait.shift ?? t))) / 0.78)
+    : 0;
   const fall = a.dead ? Math.min(1, Math.max(0, (t - state.down) * 2.05)) : 0;
   const down = fall * fall * (3 - 2 * fall);
   const stagger = (a.id % 2 ? 1 : -1) * hit;
@@ -253,13 +284,9 @@ export function pose(group, a, t, infected, near, gait, prop) {
   const breath =
     Math.sin(t * (infected ? 3.6 : 2.2) + a.id * 1.3) * (1 - move) * (1 - down);
   b.Spine.position.y = 0.13 + 0.005 * breath;
-  const left = legPose(gait, -1);
-  b.Pelvis.position.y = T.MathUtils.lerp(
-    left.pelvis - 0.12 * morph,
-    0.202,
-    down,
-  );
-  b.Pelvis.position.z = -0.055 * brace + 0.09 * hit;
+  const left = legPose(gait, -1, rig.leftLeg);
+  b.Pelvis.position.y = T.MathUtils.lerp(left.pelvis, 0.202, down);
+  b.Spine.position.z = -0.048 * brace + 0.063 * hit;
   if (infected) {
     const rank = level(a) - 1;
     const size = 1 + 0.076 * rank + (0.045 * Math.min(3, a.evo || 0)) / 3;
@@ -273,13 +300,16 @@ export function pose(group, a, t, infected, near, gait, prop) {
   }
   b.Pelvis.rotation.x = down * 1.54;
   // Let the hips follow a turn slightly later than the shoulders.
-  b.Pelvis.rotation.y = gait.turn * (1 - down);
+  b.Pelvis.rotation.y = (gait.turn + pivot * 0.23) * (1 - down);
   b.Pelvis.rotation.z =
     Math.sin(phase) * 0.037 * move * (1 - down) +
     0.26 * down * (a.id % 2 ? 1 : -1);
   b.Spine.rotation.set(
     (infected ? -0.155 - (gait.hunch || 0) : -0.02) -
       0.39 * morph -
+      0.24 * flare -
+      0.09 * rise -
+      0.13 * gait.slope * move -
       0.078 * sprint +
       0.105 * brace -
       0.25 * (gait.crouch || 0) -
@@ -289,9 +319,12 @@ export function pose(group, a, t, infected, near, gait, prop) {
       0.18 * land,
     Math.sin(phase) * 0.095 * move * gait.forward +
       0.1 * gait.side * move -
-      gait.turn * 0.84,
+      gait.turn * 0.84 -
+      0.51 * pivot +
+      stagger * 0.085,
     -0.039 * Math.max(-6, Math.min(6, side)) +
       0.02 * Math.sin(t * 3) +
+      0.065 * pivot * move +
       stagger * 0.19 -
       0.22 * down,
   );
@@ -305,12 +338,15 @@ export function pose(group, a, t, infected, near, gait, prop) {
         action.hit * 0.19 + action.prep * 0.12,
       );
   }
-  b.Head.rotation.z = -0.1 * stagger + 0.19 * down;
-  b.Head.rotation.y = (action ? -action.twist * 0.65 : 0) - gait.turn * 0.22;
+  b.Head.rotation.z = -0.1 * stagger + 0.19 * down + side * 0.012;
+  b.Head.rotation.y =
+    (action ? -action.twist * 0.65 : 0) - gait.turn * 0.22 - 0.23 * pivot;
   b.Head.rotation.x =
     (infected ? 0.14 : 0.03) +
     0.17 * hit -
     0.28 * morph +
+    0.15 * land +
+    0.095 * rise +
     0.12 * brace +
     0.16 * (gait.crouch || 0) +
     (a.pitch || 0) * 0.34;
@@ -345,8 +381,14 @@ export function pose(group, a, t, infected, near, gait, prop) {
           -s * (0.14 + 0.1 * breath + 0.48 * (action?.hit || 0)),
         );
       } else mantle.rotation.z = s * (0.036 * move + 0.017 * breath);
+      mantle.rotation.x =
+        (infected || a.hunter ? mantle.rotation.x : 0) +
+        0.164 * air -
+        0.21 * land -
+        0.12 * hit;
+      mantle.rotation.z += s * (0.18 * flare - 0.14 * air + 0.07 * land);
     }
-    const leg = s < 0 ? left : legPose(gait, s);
+    const leg = s < 0 ? left : legPose(gait, s, rig.rightLeg);
     b[key + "Leg"].rotation.set(
       leg.hip * (1 - down) + down * (s > 0 ? 0.15 : 0.04),
       0,
@@ -356,7 +398,7 @@ export function pose(group, a, t, infected, near, gait, prop) {
     b[key + "Shin"].rotation.x =
       leg.knee * (1 - down) - down * (s > 0 ? 0.29 : 0.1);
     b[key + "Foot"].rotation.set(
-      leg.toe - leg.hip - leg.knee,
+      (leg.toe - leg.hip - leg.knee) * (1 - down),
       0,
       -leg.roll,
       "XYZ",
@@ -419,7 +461,9 @@ export function pose(group, a, t, infected, near, gait, prop) {
             aw * 1.18 +
             0.56 * morph +
             0.43 * down +
-            (gait.air ? 0.34 : 0)) -
+            air * 0.34 +
+            0.13 * land -
+            0.22 * flare) -
           0.27 * run * gait.side,
       );
       b[key + "Elbow"].rotation.set(infected ? 0.35 : 0.57, 0, 0);

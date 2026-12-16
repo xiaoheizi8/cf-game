@@ -84,6 +84,11 @@ export function createWorld(id) {
       slab(-15, -12.5, 2, 4, y + 4);
     }
     building(-20, -1, 9, 10, 1, "bar");
+    // Pool promenade -> bar roof -> level two of the spiral stair.
+    slab(-23, 9, 3, 10, 2, "linkRamp", -0.4, "z");
+    slab(-23, -9, 3, 8, 6, "linkRamp", -0.5, "z");
+    slab(-23, -14, 3, 2, 8, "linkDeck");
+    slab(-18.75, -12.5, 5.5, 3, 8, "linkDeck");
     slab(-14, -6.8, 12, 3, 4);
     slab(-9, -8, 2, 6, 4);
     slab(15, 1, 4, 24, 4);
@@ -97,8 +102,9 @@ export function createWorld(id) {
       wall(10 * s, 0, 3, 2, 2, 0, "bar");
     }
     wall(-15, 20, 4, 2, 1.7, 0, "car");
-    wall(5, trench, 4, 1.9, 1.45, -4, "car");
-    wall(-6, trench, 4, 1.9, 1.45, -4, "car");
+    // Leave a full navigation cell between the car edges and bridge piers.
+    wall(5, trench + 0.6, 4, 1.9, 1.45, -4, "car");
+    wall(-6, trench + 0.6, 4, 1.9, 1.45, -4, "car");
   } else if (id === 6) {
     building(-5, -15, 18, 10, 2, "church");
     stairs(-5, -8.5, 2);
@@ -110,6 +116,9 @@ export function createWorld(id) {
       wall(8 * s, trench + 1, 2, 1, 1.7, -4, "ruin");
     }
     slab(-15, -9, 3, 10, 4);
+    // Close the east gap between the roof and the first stair landing.
+    slab(8, -7.5, 10, 2.25, 4, "linkDeck");
+    slab(14.5, -6.3125, 3, 4.625, 4, "linkDeck");
     pads.push({ x: 6, z: -10 }, { x: 17, z: 6 });
     lifts.push({ x: 6, z: -15, w: 4, d: 4 });
     wall(12, -16, 4, 6, 6, 0, "mill");
@@ -129,12 +138,18 @@ export function createWorld(id) {
     }
     slab(0, 2, 22, 4, 4, "apron");
     slab(0, -4, 4, 8, 4, "apron");
+    // Board from the north service road. The transverse bridge avoids the glass.
+    slab(0, -13, 4, 10, 2, "linkRamp", 0.4, "z");
+    for (const s of [-1, 1]) slab(6.5 * s, -6.5, 9, 3, 4, "linkDeck");
     panel(0, -5, 3, 0.13, 4, "glass");
   } else if (id === 9) {
     building(-14, -3, 12, 10, 1, "ruin");
     building(14, 9, 12, 8, 1, "ruin");
     slab(-14, 7, 4, 10, 2, "ramp", -0.4, "z");
     slab(14, 18, 4, 10, 2, "ramp", -0.4, "z");
+    // Reach the western high road from above the sunken passage.
+    slab(-11, -13, 2.5, 8, 2, "linkRamp", 0.5, "z");
+    slab(-11, -8.5, 2.5, 1, 4, "linkDeck");
     slab(-4, 0, 8, 3, 4);
     slab(0, 4, 3, 11, 4);
     slab(4, 8, 8, 3, 4);
@@ -156,10 +171,16 @@ export function createWorld(id) {
       slab(12 * s, 11, 8, 2, 4);
       slab(9 * s, -4, 2, 16, 4);
       slab(12 * s, -6, 6, 2, 4);
+      // Reach both sealed roofs via the exterior switchbacks, then cross
+      // to the central roof above the lower inspection galleries.
+      slab(23 * s, 4, 3, 2, 4, "linkDeck");
+      slab(23 * s, -1, 3, 8, 6, "linkRamp", -0.5, "z");
+      slab(23 * s, -6, 3, 2, 8, "linkDeck");
+      slab(11.25 * s, 9, 2.5, 12, 8, "linkDeck");
       wall(5 * s, 4, 3, 3, 3, 0, "tank");
       wall(6 * s, -8, 3.6, 3, 5, 0, "tank");
       lifts.push({ x: 11 * s, z: 2, w: 3, d: 4 });
-      pads.push({ x: 10 * s, z: -9 });
+      pads.push({ x: 11 * s, z: -10 });
     }
     slab(0, -11, 18, 2, 4);
   }

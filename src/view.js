@@ -1,3 +1,7 @@
+import { transit } from "./transit.js";
+import { routeView } from "./routeView.js";
+import { relayView } from "./relayView.js";
+import { debris } from "./debris.js";
 import { swingTrail } from "./swingTrail.js";
 import {
   detailRank,
@@ -1849,6 +1853,10 @@ export async function arena(canvas, game, phase) {
     bounds = new T.Sphere(new T.Vector3(), 2.25);
   const gentle = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const arcs = swingTrail(scene, gentle ? 0 : (game.opts.bladeFx ?? 1));
+  const routing = transit(scene, game, gentle);
+  const directions = routeView(scene, game, gentle);
+  const relay = relayView(scene, game, model, gentle);
+  const fragments = gentle ? null : debris(scene, game);
   let detailFrame = 0;
   let lastClip;
   let visualFov = 72,
@@ -2025,6 +2033,9 @@ export async function arena(canvas, game, phase) {
     );
     weather?.(t);
     district(t, gaits);
+    routing(t);
+    directions?.(t, clip);
+    relay?.(t, clip);
     effectsList.length = 0;
     visible.length = 0;
     detailFrame++;
@@ -2048,6 +2059,7 @@ export async function arena(canvas, game, phase) {
       (a, b) => gaits.get(a.id).rank - gaits.get(b.id).rank || a.id - b.id,
     );
     fx(effectsList, t);
+    fragments?.(effectsList, gaits, t, clip, resolution);
     trails(t);
     crates.forEach((mesh, i) => {
       const d = game.drops[i],

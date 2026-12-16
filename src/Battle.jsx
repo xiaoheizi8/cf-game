@@ -1,4 +1,5 @@
 import "./field.css";
+import { nextSite, titleFor, targetScore, relayColor } from "./relay.js";
 import { isFull, onFullChange, setFull } from "./fullscreen.js";
 import { signals, focusSignal, cycleSignal } from "./signals.js";
 import { stickAxes, touchButtons } from "./thumb.js";
@@ -24,7 +25,16 @@ import { MutationHud, Draft } from "./MutationHud";
 import { hidden, fogged, has } from "./mutation";
 import { mothers, PREP, heavyStats, qualities } from "./rules";
 import { bindRoom } from "./client";
-import { gear, barrett, Match, clamp, modes, maps, supplies } from "./game";
+import {
+  earnedXP,
+  gear,
+  barrett,
+  Match,
+  clamp,
+  modes,
+  maps,
+  supplies,
+} from "./game";
 import { arena } from "./view";
 let ctx;
 function PackPicker({ g, action }) {
@@ -113,6 +123,8 @@ export function tone(name, enabled = true, voice = 0) {
     supply: [1240, 0.32, 0.075],
     infect: [67, 0.7, 0.095],
     wave: [478, 0.42, 0.07],
+    rotate: [880, 0.24, 0.042],
+    relay: [1350, 0.38, 0.074],
   }[name] || [680, 0.07, 0.035];
   const hz = base * (1 + Math.abs(voice % 15) * 0.038);
   const t = ctx.currentTime,
@@ -131,6 +143,7 @@ export function tone(name, enabled = true, voice = 0) {
 const fmt = (n) => String(Math.ceil(n)).padStart(2, "0");
 export function Radar({ game: g, signal }) {
   const r = g.radius;
+  const next = nextSite(g);
   const span = r + 1;
   return (
     <svg
@@ -188,6 +201,33 @@ export function Radar({ game: g, signal }) {
           strokeWidth=".4"
         />
       ))}
+      {g.boxes.world?.floors
+        .filter((f) => f.kind === "linkDeck" || f.kind === "linkRamp")
+        .map((f, i) => (
+          <rect
+            key={"link" + i}
+            x={f.x - f.w / 2}
+            y={f.z - f.d / 2}
+            width={f.w}
+            height={f.d}
+            fill="#4cffcf26"
+            stroke="#70f6d4"
+            strokeDasharray=".7 .36"
+            strokeWidth=".22"
+          />
+        ))}
+      {g.boxes.world?.lifts.map((l, i) => (
+        <rect
+          key={"lift" + i}
+          x={l.x - l.w / 2}
+          y={l.z - l.d / 2}
+          width={l.w}
+          height={l.d}
+          fill="#ffbc434a"
+          stroke="#ffbc43"
+          strokeWidth=".36"
+        />
+      ))}
       {g.drops.map(
         (d) =>
           d.ready <= g.clock &&
@@ -216,7 +256,49 @@ export function Radar({ game: g, signal }) {
         g.remains?.map((a, i) => (
           <circle key={i} cx={a.x} cy={a.z} r=".65" fill="#ff63b1" />
         ))}
-      {signal && (
+      {signal?.key === "relay" && !!g.relayPath?.length && (
+        <polyline
+          points={g.relayPath.map((p) => p.x + "," + p.z).join(" ")}
+          fill="none"
+          stroke="#80ffed"
+          strokeWidth={g.radius * 0.021}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeDasharray="1.2 .77"
+        />
+      )}
+      {g.relay && (
+        <circle
+          cx={g.relay.x}
+          cy={g.relay.z}
+          r={g.relay.radius}
+          stroke={relayColor(g.relay, g.me)}
+          strokeWidth=".58"
+          fill={relayColor(g.relay, g.me)}
+          fillOpacity=".3"
+        />
+      )}
+      {(g.previewSites || (next ? [next] : [])).map((zone) => (
+        <g key={zone.letter} transform={`translate(${zone.x} ${zone.z})`}>
+          <circle
+            r={g.radius * 0.124}
+            fill="#042229"
+            stroke="#8effe0"
+            strokeWidth=".45"
+            strokeDasharray={g.hot ? ".7 .4" : undefined}
+          />
+          <text
+            y=".36em"
+            fill="#8effe0"
+            textAnchor="middle"
+            fontSize={g.radius * 0.19}
+            fontWeight="bold"
+          >
+            {zone.letter}
+          </text>
+        </g>
+      ))}
+      {signal && signal.key !== "relay" && (
         <g transform={`translate(${signal.point.x} ${signal.point.z})`}>
           <circle r="2.75" fill="none" stroke="#011220" strokeWidth="1.25" />
           <circle
@@ -366,19 +448,25 @@ function BladeStatus({ g, w }) {
   );
 }
 function Signal({ s, manual, touch, onClick }) {
+  const relay = s?.key === "relay" ? s.point : null;
   const detail = !s
     ? "指引关"
-    : s.wait
-      ? s.wait + "s 后"
-      : s.expiry
-        ? "剩" + s.expiry + "s"
-        : s.elevation > 1.5
-          ? "上层"
-          : s.elevation < -1.5
-            ? "下层"
-            : manual
-              ? "锁定"
-              : "自动";
+    : relay
+      ? (s.elevation > 1.5 ? "↑ " : s.elevation < -1.5 ? "↓ " : "") +
+        s.expiry +
+        "s" +
+        (s.next ? " › " + s.next : "")
+      : s.wait
+        ? s.wait + "s 后"
+        : s.expiry
+          ? "剩" + s.expiry + "s"
+          : s.elevation > 1.5
+            ? "上层"
+            : s.elevation < -1.5
+              ? "下层"
+              : manual
+                ? "锁定"
+                : "自动";
   return (
     <button
       className="fieldSignal"
@@ -399,6 +487,12 @@ function Signal({ s, manual, touch, onClick }) {
       )}
       <span>{detail}</span>
       {!touch && <kbd>T</kbd>}
+      {relay && (
+        <i
+          className="relayMeter"
+          style={{ transform: `scaleX(${relay.charge})` }}
+        />
+      )}
     </button>
   );
 }
@@ -435,21 +529,28 @@ function Hud({ g, input, action }) {
       )}
       <MutationHud g={g} />
       <div className="score">
-        <b>
+        <b
+          className={g.hot ? "sitePoints" : undefined}
+          key={g.hot ? "me" + g.score[0] : "me"}
+        >
           {net
             ? g.all.filter((a) => !a.team).length
             : g.bio
               ? g.wave + "/3"
-              : g.ffa
-                ? p.k
-                : g.score[0]}
+              : g.hot
+                ? g.score[0]
+                : g.ffa
+                  ? p.k
+                  : g.score[0]}
         </b>
         <span>
           {net
             ? t < PREP
               ? "全员人类"
               : "人类 / 感染者"
-            : modes[g.opts.mode].title}
+            : g.hot
+              ? titleFor(g.ffa) + " · " + targetScore(g.ffa)
+              : modes[g.opts.mode].title}
           <strong>
             {net && t < PREP ? (
               <span className={PREP - t <= 5 ? "count urgent" : "count"}>
@@ -462,14 +563,19 @@ function Hud({ g, input, action }) {
             )}
           </strong>
         </span>
-        <b>
+        <b
+          className={g.hot ? "sitePoints" : undefined}
+          key={g.hot ? "foe" + Math.max(...g.score.slice(1)) : "foe"}
+        >
           {net
             ? g.all.filter((a) => a.team && !a.out).length
             : g.bio
               ? g.all.slice(1).filter((a) => !a.dead).length
-              : g.ffa
-                ? Math.max(...g.all.slice(1).map((a) => a.k))
-                : g.score[1]}
+              : g.hot
+                ? Math.max(...g.score.slice(1))
+                : g.ffa
+                  ? Math.max(...g.all.slice(1).map((a) => a.k))
+                  : g.score[1]}
         </b>
       </div>
       <div className="buff">
@@ -490,6 +596,11 @@ function Hud({ g, input, action }) {
         {(p.energy > t || (!p.team && !p.hunter && has(p, "flux"))) && (
           <span style={{ color: supplies[2].color }}>
             无限弹药 {p.energy > t ? Math.ceil(p.energy - t) + "s" : ""}
+          </span>
+        )}
+        {p.surge > t && (
+          <span style={{ color: "#85ffe0" }}>
+            加速 {Math.ceil(p.surge - t)}s
           </span>
         )}
         {p.slow > t && <span>减速</span>}
@@ -605,19 +716,22 @@ function Hud({ g, input, action }) {
                     : !net && g.bio && g.waveTime > t
                       ? "第 " + g.wave + " 波"
                       : t < 3
-                        ? modes[g.opts.mode].goal
+                        ? g.hot
+                          ? "独占光环 · 每秒 1 分"
+                          : modes[g.opts.mode].goal
                         : ""}
       </div>
       {!!input.board && (
         <div className={"board " + (net ? "bigBoard" : "")}>
           <h3>对局统计</h3>
           {[...g.all]
-            .sort((a, b) => b.k - a.k)
+            .sort((a, b) => (g.hot ? b.hold - a.hold : 0) || b.k - a.k)
             .map((a) => (
               <p key={a.id} style={{ color: a.team ? "#ff9782" : "#81d9ff" }}>
                 {a.name}
                 {a === p ? " (我)" : ""}
                 <span>
+                  {g.hot ? a.hold + " 秒占点　" : ""}
                   {a.k} 击杀　{a.d} 阵亡
                 </span>
               </p>
@@ -662,6 +776,9 @@ export default function Battle({ options, exit, save, replay, link }) {
       input = {},
       stick = null,
       look = null;
+    const playTone = (...args) => {
+      if (!paused) tone(...args);
+    };
     const game = new Match(
       { ...options, touch, presentation: !!link },
       (type, b) => {
@@ -669,13 +786,13 @@ export default function Battle({ options, exit, save, replay, link }) {
           game.bladeHit = null;
         if (type === "surface") {
           game.surfaceHit = { ...b, t: game.clock };
-          tone(b.material, options.volume);
+          playTone(b.material, options.volume);
           return;
         }
         if (type === "bladeHit") {
           game.bladeHit = { ...b, t: game.clock };
           if (b.first)
-            tone(
+            playTone(
               b.finisher
                 ? "finishBlade"
                 : b.chain === 3
@@ -692,12 +809,12 @@ export default function Battle({ options, exit, save, replay, link }) {
             );
           return;
         }
-        if (type === "wave") return tone(type, options.volume);
+        if (type === "wave") return playTone(type, options.volume);
         if (type === "kill") award(game, b);
         if (type === "hurt" && b?.hp === 0) game.lastNemesis = b.attacker;
         if (["load", "switch", "nova", "shot", "wind", "slice"].includes(type))
           game.inspectAt = null;
-        tone(
+        playTone(
           type,
           options.volume,
           type === "kill"
@@ -1211,7 +1328,12 @@ export default function Battle({ options, exit, save, replay, link }) {
         <div className="enterMap" role="status">
           <div>
             <small>
-              RIFTLINE　/　{link ? "多人生化" : modes[options.mode].title}
+              RIFTLINE　/　
+              {link
+                ? "多人生化"
+                : options.mode !== 2 && options.zone === 1
+                  ? titleFor(options.mode === 1)
+                  : modes[options.mode].title}
             </small>
             <strong>{maps[options.map]}</strong>
             <i style={{ "--progress": [12, 38, 68, 90][stage] + "%" }} />
@@ -1225,7 +1347,12 @@ export default function Battle({ options, exit, save, replay, link }) {
         <div className="overlay">
           <section className={end ? "dialog endSheet" : "dialog pauseSheet"}>
             <small>
-              {link ? "多人生化" : modes[options.mode].title}　/　
+              {link
+                ? "多人生化"
+                : options.mode !== 2 && options.zone === 1
+                  ? titleFor(options.mode === 1)
+                  : modes[options.mode].title}
+              　/　
               {maps[options.map]}
             </small>
             <h2>
@@ -1251,13 +1378,19 @@ export default function Battle({ options, exit, save, replay, link }) {
                     <br />
                   </>
                 )}
+                {end.hot && (
+                  <>
+                    热区比分 {end.score.join(" ∶ ")}　个人占点 {end.hold} 秒
+                    <br />
+                  </>
+                )}
                 造成伤害 {end.dealt}　承受伤害 {end.taken}　护盾吸收{" "}
                 {end.absorbed}
                 <br />
                 最高连击 {end.best}　暴击 {end.crit}
                 <br />
                 击杀 {end.k}　阵亡 {end.d}　用时 {end.seconds} 秒　+
-                {end.k * 10 + (end.win ? 100 : 30)} XP
+                {earnedXP(end)} XP
               </p>
             ) : status === "error" ? (
               <p>请启用浏览器硬件加速并使用支持 WebGL 2 的浏览器。</p>
@@ -1270,10 +1403,13 @@ export default function Battle({ options, exit, save, replay, link }) {
                 {touch
                   ? "点按指引切换目标。"
                   : "T 切换补给指引，I 检视，X 跳过回放或切换观战。"}
-                备弹耗尽可拾取蓝箱。
+                {g?.hot
+                  ? "独占热区每秒 1 分，参与得分每次 +2 XP。争夺时暂停计分，每 30 秒换区。"
+                  : "备弹耗尽可拾取蓝箱。"}
                 {g?.bio && (
                   <>
                     <br />
+                    独占信标 2 秒可回血、加速。普通人类还能补充主武器备弹。
                     {touch ? "点按技能或变身按钮。" : "E 技能，F 变身。"}
                     {link &&
                       (touch

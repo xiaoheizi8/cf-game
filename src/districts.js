@@ -326,43 +326,7 @@ export function district(scene, game, model) {
       t(o.x + (j * o.w) / 2, 2, o.z - o.d / 2, 0.07, 4.6, accent);
     signage(scene, "LIFT", o.x, 4.56, o.z - o.d / 2, 2.4, "#ffbc35");
   }
-  for (const o of w.pads) {
-    for (const radius of [1, 1.35]) {
-      const rim = add(
-        new T.Mesh(
-          new T.RingGeometry(radius - 0.06, radius, 40),
-          new T.MeshBasicMaterial({ color: turquoise }),
-        ),
-        o.x,
-        0.065,
-        o.z,
-      );
-      rim.rotation.x = -Math.PI / 2;
-    }
-    const jet = new T.InstancedMesh(
-      new T.OctahedronGeometry(0.055),
-      new T.MeshBasicMaterial({ color: 0xa7fdff }),
-      80,
-    );
-    const dummy = new T.Object3D();
-    add(jet, o.x, 0, o.z);
-    jet.frustumCulled = false;
-    anim.push((time) => {
-      for (let i = 0; i < 80; i++) {
-        const f = (time * 0.72 + i * 0.617) % 1,
-          r = f * 1.32;
-        dummy.position.set(
-          Math.sin(i * 7) * r,
-          0.1 + f * (1 - f) * (hotel ? 10 : 6),
-          Math.cos(i * 7) * r,
-        );
-        dummy.scale.set(1, 2.7, 1);
-        dummy.updateMatrix();
-        jet.setMatrixAt(i, dummy.matrix);
-      }
-      jet.instanceMatrix.needsUpdate = true;
-    });
-  }
+  // The launch fountains and their floor markings share the transit clock.
   // Recessed utility lighting under the crossing.
   for (let i = -10; i <= 10; i += 4)
     lit(i, -0.27, w.trench, 1, 0.08, 1.2, accent);

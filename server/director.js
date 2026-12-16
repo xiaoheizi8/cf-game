@@ -167,6 +167,16 @@ export function direct(c, match, dt) {
           (!p.team && p.hp < 50 && med?.ready <= t && dist(p, med) < 8
             ? med
             : null));
+    const beacon = match.relay;
+    if (
+      beacon &&
+      beacon.claimed == null &&
+      p.id % 3 === 1 &&
+      dist(p, beacon) < 21 &&
+      best > 2.5 &&
+      !(p.veil > t)
+    )
+      brain.pickup = beacon;
     const mate = brain.mate;
     const regroup =
       !p.team &&
@@ -208,7 +218,13 @@ export function direct(c, match, dt) {
       brain.last = { x: p.x, z: p.z, y: p.y };
       brain.stuckAt = t + 1.6;
     }
-    brain.node = sim.guide(p, goal);
+    brain.node =
+      beacon &&
+      goal === beacon &&
+      dist(p, beacon) < 1.25 &&
+      clear(p, beacon, sim.boxes)
+        ? p
+        : sim.guide(p, goal);
   }
   if (sim.world && brain.node && brain.node !== p && dist(p, brain.node) < 0.67)
     brain.next = 0;

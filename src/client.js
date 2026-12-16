@@ -33,6 +33,7 @@ export function bindRoom(link, game) {
     Object.assign(game, {
       round: s.round,
       anomaly: s.anomaly,
+      relay: s.relay,
       charge: s.charge,
       variant: s.variant,
       buffs: s.buffs,

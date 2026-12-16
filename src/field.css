@@ -46,6 +46,71 @@
   text-shadow: 0 1px 2px #000;
   touch-action: manipulation;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .score > .sitePoints {
+    animation: sitePoint 0.32s ease-out;
+  }
+  @keyframes sitePoint {
+    0% {
+      text-shadow: 0 0 12px currentColor;
+      filter: brightness(1.7);
+    }
+    100% {
+      filter: brightness(1);
+    }
+  }
+}
+.relayMeter {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  width: 100%;
+  height: 3px;
+  background: var(--signal);
+  transform-origin: left;
+  box-shadow: 0 -2px 8px var(--signal);
+}
+.atlasDialog .zoneRules {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding: 8px 12px;
+  background: #0b1b2b;
+  border-left: 2px solid #6fe9d1;
+}
+.atlasDialog .zoneRules .option {
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  width: auto;
+}
+.zoneRules > span {
+  color: #bfd2de;
+  font-size: 13px;
+}
+@media (max-height: 560px) {
+  .atlasDialog .zoneRules {
+    margin-top: 7px;
+    padding: 4px 9px;
+    gap: 6px 12px;
+  }
+  .zoneRules > span {
+    font-size: 11px;
+  }
+  .atlasDialog:has(.zoneRules) .mapChoices {
+    max-height: 35vh;
+  }
+}
+@media (max-width: 740px) {
+  .battle .hud .fieldSignal {
+    gap: 3px;
+    padding: 3px;
+    font-size: 10px;
+    left: calc(2% + 137px);
+  }
+}
 .fieldSignal strong {
   color: white;
 }

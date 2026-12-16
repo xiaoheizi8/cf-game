@@ -1,7 +1,9 @@
+import { nextSite, relayColor, relayLabel } from "./relay.js";
 import { PREP } from "./rules.js";
 import { supplies } from "./game.js";
 
-// Only use public pickup positions. A signal is a bearing, never a path through walls.
+// Only public objectives can be selected. The relay arrow looks ahead to
+// the next turn. Distance and elevation always describe the final site.
 export function signals(g) {
   const p = g.me,
     t = g.clock,
@@ -11,16 +13,27 @@ export function signals(g) {
   function add(key, point, label, color, priority, ready = 0) {
     const dx = point.x - p.x,
       dz = point.z - p.z;
-    const delta = Math.atan2(dx, -dz) - p.yaw;
+    const turn =
+      key === "relay" &&
+      g.relayPath?.find(
+        (node, i) => i > 0 && Math.hypot(node.x - p.x, node.z - p.z) > 0.85,
+      );
+    const delta =
+      (turn ? Math.atan2(turn.x - p.x, p.z - turn.z) : Math.atan2(dx, -dz)) -
+      p.yaw;
     const distance = Math.hypot(dx, dz);
     const wait = Math.max(0, ready - t);
     list.push({
       key,
+      next: key === "relay" ? nextSite(g)?.letter : undefined,
       point,
       label,
       color,
       distance,
-      angle: distance < 0.1 ? 0 : Math.atan2(Math.sin(delta), Math.cos(delta)),
+      angle:
+        !turn && distance < 0.1
+          ? 0
+          : Math.atan2(Math.sin(delta), Math.cos(delta)),
       elevation: (point.y || 0) - (p.y || 0),
       wait: Math.ceil(wait),
       expiry: point.end ? Math.ceil(point.end - t) : 0,
@@ -59,6 +72,10 @@ export function signals(g) {
         Math.max(online ? PREP : 0, d.ready),
       );
     }
+  }
+  if (g.relay) {
+    const r = g.relay;
+    add("relay", r, r.letter + " · " + relayLabel(r, p), relayColor(r, p), -3);
   }
   const o = g.objective;
   if (o?.type === "air" && !p.team && !p.hunter)
