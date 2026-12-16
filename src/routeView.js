@@ -57,8 +57,8 @@ export function routePoints(guide, me, r, boxes) {
 }
 
 export function routeView(scene, game, reduced) {
-  if (!game.hot && !game.bio) return;
-  const guide = game.guide || guideFor(game.boxes, game.radius);
+  const guide =
+    game.guide || (game.mapGuide ??= guideFor(game.boxes, game.radius));
   // Two wings per chevron, local forward +Z. Lay them on each slope.
   const geo = new T.BufferGeometry(),
     v = [];
@@ -99,6 +99,20 @@ export function routeView(scene, game, reduced) {
   trail.frustumCulled = false;
   trail.visible = false;
   scene.add(trail);
+  // A thin ground ring is occluded by actual terrain and never floats
+  // between floors. Share it between personal and squad destinations.
+  const marker = new T.Mesh(
+    new T.RingGeometry(0.83, 0.9, 48),
+    new T.MeshBasicMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide,
+      forceSinglePass: true,
+    }),
+  );
+  marker.rotation.x = -Math.PI / 2;
+  marker.visible = false;
+  scene.add(marker);
   const item = new T.Object3D(),
     color = new T.Color();
   let last = -Infinity,
@@ -107,35 +121,72 @@ export function routeView(scene, game, reduced) {
   return (t, clip) => {
     const p = game.me,
       r = game.relay;
+    const key = game.focusKey;
+    const active = key || r || game.rally || game.pin;
     if (
-      !r ||
+      !active ||
       clip ||
-      r.claimed != null ||
       p.dead ||
       game.scoped ||
       game.done ||
-      game.focusKey === "off" ||
-      insideRelay(p, r, game.boxes, clear)
+      key === "off"
     ) {
       trail.visible = false;
+      marker.visible = false;
       game.relayPath = null;
+      game.routeKey = null;
       site = null;
       return;
     }
-    if (site !== r.start || manual !== game.focusKey || t - last > 0.2) {
+    if (
+      site !== r?.start ||
+      manual !== key ||
+      t - last > 0.2 ||
+      game.routePoint !== game.pin ||
+      game.routeRally !== game.rally?.start
+    ) {
       const origin = game.relayPath?.[0];
+      const signal = focusSignal(signals(game), key),
+        target = signal?.point;
+      const radius = target?.radius ?? 1.25;
+      marker.visible = signal?.key === "pin" || signal?.key === "rally";
+      if (marker.visible) {
+        marker.material.color.set(signal.color);
+        marker.position.set(target.x, (target.y || 0) + 0.08, target.z);
+      }
       if (
-        game.focusKey &&
-        focusSignal(signals(game), game.focusKey)?.key !== "relay"
+        !target ||
+        target.claimed != null ||
+        (signal.key !== key &&
+          !["relay", "pin", "rally"].includes(signal.key)) ||
+        (target === r
+          ? insideRelay(p, r, game.boxes, clear)
+          : Math.hypot(p.x - target.x, p.z - target.z) < radius &&
+            Math.abs((p.y || 0) - (target.y || 0)) < 0.5 &&
+            clear(p, target, game.boxes))
       ) {
         trail.visible = false;
         game.relayPath = null;
+        game.routeKey = null;
       } else if (
-        site !== r.start ||
+        site !== r?.start ||
+        game.routePoint !== game.pin ||
+        game.routeRally !== game.rally?.start ||
+        signal.key !== game.routeKey ||
+        manual !== key ||
         !origin ||
         Math.hypot(origin.x - p.x, origin.z - p.z, origin.y - (p.y || 0)) > 0.6
       ) {
-        const path = (game.relayPath = routePoints(guide, p, r, game.boxes));
+        const path = (game.relayPath = routePoints(
+          guide,
+          p,
+          target,
+          game.boxes,
+        ));
+        game.routeKey = signal.key;
+        trail.material.color.set(
+          signal.key === "relay" ? "#ffffff" : signal.color,
+        );
         let count = 0,
           offset = 1.25;
         for (let i = 1; i < path.length && count < 12; i++) {
@@ -153,10 +204,10 @@ export function routeView(scene, game, reduced) {
             item.position.set(a.x + f * x, a.y + f * y + 0.095, a.z + f * z);
             if (
               Math.hypot(
-                item.position.x - r.x,
-                item.position.y - r.y,
-                item.position.z - r.z,
-              ) <= r.radius
+                item.position.x - target.x,
+                item.position.y - (target.y || 0),
+                item.position.z - target.z,
+              ) <= radius
             )
               continue;
             item.updateMatrix();
@@ -168,9 +219,16 @@ export function routeView(scene, game, reduced) {
         trail.visible = count > 0;
         trail.instanceMatrix.needsUpdate = true;
       }
-      site = r.start;
+      site = r?.start;
+      game.routePoint = game.pin;
+      game.routeRally = game.rally?.start;
       manual = game.focusKey;
       last = t;
+    }
+    if (marker.visible) {
+      const wave = reduced ? 0 : Math.sin(t * 4.8);
+      marker.material.opacity = 0.78 + wave * 0.16;
+      marker.scale.setScalar(1 + wave * 0.075);
     }
     if (!trail.visible) return;
     for (let i = 0; i < trail.count; i++) {
@@ -178,7 +236,11 @@ export function routeView(scene, game, reduced) {
         ? 0.45
         : Math.pow(0.5 + 0.5 * Math.cos(t * 5 - i * 1.23), 4);
       color
-        .setRGB(0.06 + 0.75 * pulse, 0.86 + 0.14 * pulse, 0.75 + 0.25 * pulse)
+        .setRGB(
+          game.routeKey === "relay" ? 0.06 + 0.75 * pulse : 0.8 + 0.2 * pulse,
+          0.86 + 0.14 * pulse,
+          0.75 + 0.25 * pulse,
+        )
         .multiplyScalar(1 - i * 0.052);
       trail.setColorAt(i, color);
     }

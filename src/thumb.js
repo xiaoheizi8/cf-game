@@ -36,6 +36,7 @@ export function touchButtons(input, trigger, turn, canTurn) {
         e.currentTarget.setPointerCapture(e.pointerId);
         held.set(key, { id: e.pointerId, x: e.clientX, y: e.clientY });
         input[key] = true;
+        if (key === "jump") input.hop = true;
         if (key === "fire" || key === "alt") {
           if (aiming == null && e.pointerType !== "mouse") aiming = e.pointerId;
           trigger(key);

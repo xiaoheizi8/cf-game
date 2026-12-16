@@ -1983,6 +1983,14 @@ export async function arena(canvas, game, phase) {
           shake
         : 0;
     const mutate = clip || watch || p.dead ? 0 : steps.morph * shake;
+    const travel =
+      watch || clip || p.dead || game.scoped
+        ? 0
+        : shake *
+          (steps.sprint * Math.max(0, steps.forward) * 4.6 +
+            Math.max(0, Math.min(1, (steps.vertical - 6) / 8)) *
+              steps.lift *
+              5);
     lean += (-steps.side * moving * 0.009 - lean) * (1 - Math.exp(-12 * dt));
     const bounce =
       moving * 0.013 * Math.cos(steps.phase * Math.PI * 4) -
@@ -2011,13 +2019,13 @@ export async function arena(canvas, game, phase) {
         : p.awakening > t && shake > 0
           ? 72 +
             9 * shake * Math.sin(Math.PI * Math.min(1, (p.awakening - t) / 1.4))
-          : p.rush > t
-            ? 81
+          : p.rush > t && !gentle && shake > 0
+            ? 72 + 9 * shake
             : game.zoom > 1
               ? T.MathUtils.radToDeg(
                   2 * Math.atan(Math.tan(Math.PI / 5) / game.zoom),
                 )
-              : 72;
+              : 72 + travel;
     visualFov =
       game.scoped || gentle || visualFov < 71
         ? targetFov

@@ -256,6 +256,18 @@ export function meshRoutes(w) {
     return n;
   };
   guide.reset = (p) => cache.delete(p);
+  guide.snap = (p) => {
+    const n = nearest(p);
+    if (
+      !n ||
+      n.lift ||
+      n.pad ||
+      Math.abs(n.y - p.y) > 1.25 ||
+      Math.hypot(n.x - p.x, n.z - p.z) > 2.25
+    )
+      return null;
+    return { x: n.x, y: n.y, z: n.z };
+  };
   guide.path = (a, b) => route(nearest(a), nearest(b));
   return guide;
 }

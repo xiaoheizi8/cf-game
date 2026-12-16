@@ -8,13 +8,13 @@ export function signals(g) {
   const p = g.me,
     t = g.clock,
     online = g.opts.online;
-  if (p.dead || g.done || (online && t < PREP - 2.4)) return [];
+  if (p.dead || g.done) return [];
   const list = [];
   function add(key, point, label, color, priority, ready = 0) {
     const dx = point.x - p.x,
       dz = point.z - p.z;
     const turn =
-      key === "relay" &&
+      key === g.routeKey &&
       g.relayPath?.find(
         (node, i) => i > 0 && Math.hypot(node.x - p.x, node.z - p.z) > 0.85,
       );
@@ -36,10 +36,23 @@ export function signals(g) {
           : Math.atan2(Math.sin(delta), Math.cos(delta)),
       elevation: (point.y || 0) - (p.y || 0),
       wait: Math.ceil(wait),
-      expiry: point.end ? Math.ceil(point.end - t) : 0,
+      expiry:
+        (point.end ?? point.until)
+          ? Math.max(0, Math.ceil((point.end ?? point.until) - t))
+          : 0,
       score: priority + (wait > 2.4 ? 100 + wait : 0) + distance / 100,
     });
   }
+  if (g.pin) add("pin", g.pin, "我的标记", "#ffce65", -1);
+  if (g.rally?.until > t)
+    add(
+      "rally",
+      g.rally,
+      g.rally.by === p.id ? "已召集" : "队友集合",
+      "#70defe",
+      g.rally.by === p.id ? 4 : -2,
+    );
+  if (online && t < PREP - 2.4) return list;
   if (online && p.team) {
     for (const d of g.remains || [])
       if (d.id !== p.id && d.end > t)

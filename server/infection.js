@@ -29,6 +29,7 @@ export class Infection {
     this.spawns = spawnPoints(fields[map].radius);
     this.feed = [];
     this.players = new Map();
+    this.rallies = [null, null];
     let navigation;
     for (const [id, profile] of roster) {
       const events = [];
@@ -84,6 +85,7 @@ export class Infection {
     if (!c) return;
     const { sim } = c;
     c.at = this.clock;
+    if (Number.isSafeInteger(m.seq) && m.seq > 0) c.ack = m.seq;
     c.input = {
       x: number(m.x, 1),
       z: number(m.z, 1),
@@ -96,6 +98,12 @@ export class Infection {
       jump: !!m.jump,
     };
     if (m.tap) c.tap = true;
+    if (m.hop && !sim.me.dead) c.hop = true;
+    if (m.idle) {
+      c.hop = c.heavy = c.tap = c.transform = c.skill = c.advanced = false;
+      c.pick = null;
+      sim.clearJump();
+    }
     c.input.crouch = !!m.crouch;
     if (m.heavy) c.heavy = true;
     if (Number.isInteger(m.pack)) sim.changePack(m.pack);
@@ -107,8 +115,53 @@ export class Infection {
       sim.switch(m.slot);
     if (m.load) sim.load();
   }
+  rally(team) {
+    const point = this.rallies[team];
+    if (!point) return null;
+    const sender = this.players.get(point.by)?.sim.me;
+    if (
+      !sender ||
+      sender.dead ||
+      sender.out ||
+      sender.team !== team ||
+      point.until <= this.clock
+    )
+      return (this.rallies[team] = null);
+    return point;
+  }
+  callRally(id) {
+    const c = this.players.get(id),
+      a = c?.sim.me,
+      t = this.clock;
+    if (
+      !a ||
+      a.bot ||
+      a.dead ||
+      a.out ||
+      a.air ||
+      a.jump ||
+      this.winner != null ||
+      c.rallyAt > t
+    )
+      return false;
+    const last = this.rally(a.team);
+    if (last && t - last.start < 4) return false;
+    this.rallies[a.team] = {
+      x: a.x,
+      y: a.y || 0,
+      z: a.z,
+      by: a.id,
+      name: a.name,
+      start: t,
+      until: t + 10,
+    };
+    c.rallyAt = t + 12;
+    return true;
+  }
   convert(a, first = false, source) {
     const { sim, events } = this.players.get(a.id);
+    if (this.rallies[a.team]?.by === a.id) this.rallies[a.team] = null;
+    sim.clearJump();
     const copy = this.progress.variant === 2 && source && level(source) === 3;
     const buff = this.progress.buffs[1];
     const base = first
@@ -202,6 +255,7 @@ export class Infection {
       first.amount += second.amount;
       first.blocked += second.blocked;
       first.hp = b.hp;
+      first.armor = b.armor;
     }
     const info = first;
     this.progress.gain(a, (info.amount * 0.18) / scale);
@@ -293,6 +347,7 @@ export class Infection {
       sim.clock = this.clock;
       if (p.dead) {
         c.heavy = c.skill = c.transform = c.tap = c.advanced = false;
+        c.hop = false;
         c.pick = null;
         if (p.out) continue;
         p.dead = Math.max(0, p.dead - dt);
@@ -312,6 +367,7 @@ export class Infection {
           p.shield = 1;
           p.slow = 0;
           sim.jump = sim.vy = 0;
+          sim.clearJump();
         }
         continue;
       }
@@ -338,13 +394,17 @@ export class Infection {
         alt: active && input.alt,
         tap: active && c.tap,
         pressHeavy: active && c.heavy,
+        hop: active && c.hop,
       });
+      c.hop = false;
       c.tap = c.heavy = c.skill = c.transform = c.advanced = false;
       p.jump = sim.jump;
 
       if (this.winner != null) break;
     }
     supplyWindow(this, dt);
+    this.rally(0);
+    this.rally(1);
     this.check();
   }
   // Share a compact view of other players across every socket for this tick.
@@ -427,7 +487,10 @@ export class Infection {
     const { sim, events } = this.players.get(id);
     return {
       op: "state",
+      ack: this.players.get(id).ack || 0,
       round: this.round,
+      rally: this.rally(sim.me.team),
+      rallyAt: this.players.get(id).rallyAt || 0,
       anomaly: this.anomaly,
       relay: this.relay,
       broken: this.world?.broken,

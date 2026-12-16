@@ -6,26 +6,8 @@ import React from "react";
 import { Shield, Zap, Orbit, ChevronsUp, Activity } from "lucide-react";
 import { skillFor, skillReady, unlock, roleName } from "./combat";
 import { dist, clear } from "./game";
-export function feedback(g, type, b) {
-  const t = g.clock;
-  if (type === "hit" || type === "kill") {
-    g.lastTarget = { ...b, until: t + 1.45 };
-    g.floaters = [
-      ...(g.floaters || []).filter((f) => f.t + 0.68 > t).slice(-5),
-      { ...b, t, id: (g.hitId = (g.hitId || 0) + 1) },
-    ];
-  }
-  if (type === "hurt" || type === "rush") g.loss = { ...b, until: t + 0.65 };
-  if (
-    type === "awaken" ||
-    type === "pulse" ||
-    type === "barrier" ||
-    type === "rush" ||
-    type === "evolve"
-  ) {
-    g.fx = { type, t, until: t + (type === "awaken" ? 1.5 : 0.7) };
-  }
-}
+import { fraction, relativeAngle } from "./feedback.js";
+export { feedback } from "./feedback.js";
 export function Skills({ g }) {
   const p = g.me,
     t = g.clock,
@@ -86,87 +68,134 @@ export function Skills({ g }) {
     </div>
   );
 }
-export function CombatHud({ g }) {
+function Incoming({ g }) {
+  const p = g.me;
+  return g.bearings?.map(
+    (hit, i) =>
+      hit.until > g.clock && (
+        <svg
+          key={i}
+          viewBox="0 0 100 100"
+          aria-hidden="true"
+          className={"incoming" + (hit.hp ? "" : " shielded")}
+          style={{
+            transform:
+              "translate(-50%,-50%) rotate(" +
+              relativeAngle(hit.angle, p.yaw) +
+              "rad)",
+            opacity:
+              fraction(hit.until - g.clock, 0.25) *
+              (0.76 + 0.24 * fraction(hit.amount, p.max * 0.2)),
+          }}
+        >
+          <path d="M26 13Q50 -2 74 13L55 10L50 15L45 10Z" />
+        </svg>
+      ),
+  );
+}
+
+function HitSummary({ g }) {
+  const b = g.burst,
+    e = g.lastTarget,
+    t = g.clock;
+  const damage = b?.until > t;
+  const live = e?.until > t && e.hp > 0;
+  if (!damage && !live) return null;
+  return (
+    <div className="hitReadout">
+      {damage && (
+        <div className={"dmg" + (b.critical ? " crit" : "")}>
+          {b.critical && <span className="criticalMark">✦</span>}
+          {b.amount > 0 && <b key={g.hitId}>{b.amount}</b>}
+          {b.blocked > 0 && (
+            <span className="shieldHit">
+              {b.broken ? "破盾 " : "◇"}
+              {b.blocked}
+            </span>
+          )}
+          {b.count > 1 && (
+            <span className="hitCount">
+              {b.targets.size > 1 ? b.targets.size + "目标" : b.count + "击"}
+            </span>
+          )}
+        </div>
+      )}
+      {live && (
+        <div className="enemyBar">
+          <span>{e.name}</span>
+          <strong>
+            {e.hp}
+            <small> / {e.max}</small>
+          </strong>
+          {e.armor > 0 && <em>◇{e.armor}</em>}
+          <i style={{ transform: "scaleX(" + fraction(e.hp, e.max) + ")" }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CombatRail({ g }) {
   const p = g.me,
     t = g.clock,
-    fx = g.fx,
-    loss = g.loss,
-    enemy = g.lastTarget;
+    fx = g.fx;
+  const remaining = (p.chainUntil || 0) - t;
+  return (
+    <div className="combatRail">
+      {fx?.until > t && (
+        <div key={fx.t} className={"impact " + fx.type}>
+          {
+            {
+              awaken: "裂隙猎手觉醒",
+              pulse: "星潮脉冲",
+              barrier: "护盾 +40",
+              rush: p.specialAt > fx.t + 8 ? "形态技能" : "狂奔",
+              evolve: "进化 · 上限 " + p.max,
+            }[fx.type]
+          }
+          {fx.cost > 0 && <small> −{fx.cost} HP</small>}
+        </div>
+      )}
+      <HitSummary g={g} />
+      {remaining > 0 && p.combo >= 2 && (
+        <div className="chain">
+          <b key={p.combo}>×{p.combo}</b> 连击
+          <small>{(Math.ceil(remaining * 10) / 10).toFixed(1)}s</small>
+          <i
+            style={{ transform: "scaleX(" + fraction(remaining, 3.5) + ")" }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function CombatHud({ g }) {
+  const p = g.me,
+    t = g.clock;
   const boss = g.all.find((b) => b.boss && !b.dead);
   const danger =
     boss?.windup > t && dist(p, boss) <= 4 && clear(p, boss, g.boxes);
   return (
     <>
-      {p.hp > 0 && p.hp / p.max <= 0.25 && <div className="criticalLife" />}
-      {fx?.until > t && (
-        <div key={fx.t} className={"impact " + fx.type}>
-          <strong>
-            {
-              {
-                awaken: "裂隙猎手觉醒",
-                pulse: "星潮脉冲",
-                barrier: "护盾 +40",
-                rush: p.specialAt > t + 8 ? "形态技能" : "狂奔",
-                evolve: "进化 · 生命上限 " + p.max,
-              }[fx.type]
-            }
-          </strong>
-        </div>
-      )}
-      {g.opts.bladeFx === 2 && p.slash > t && (
-        <div key={p.slash} className="sweep" />
-      )}
-      {loss?.until > t && (
+      {!p.dead && !g.bagOpen && (
         <>
-          {loss.angle != null && (
-            <div
-              className="incoming"
-              style={{
-                transform:
-                  "translate(-50%,-50%) rotate(" +
-                  (loss.angle - p.yaw) +
-                  "rad)",
-              }}
-            />
+          {p.hp > 0 && p.hp / p.max <= 0.25 && <div className="criticalLife" />}
+          <Incoming g={g} />
+          <CombatRail g={g} />
+          {g.opts.bladeFx === 2 && p.slash > t && (
+            <div key={p.slash} className="sweep" />
           )}
-          <div className="loss">
-            {loss.blocked > 0 && <span>护盾 −{loss.blocked} </span>}
-            {loss.amount > 0 && "生命 −" + loss.amount}
-          </div>
         </>
-      )}
-      {g.floaters
-        ?.filter((f) => f.t + 0.68 > t)
-        .map((f) => (
-          <div
-            className={"dmg " + (f.critical ? "crit" : "")}
-            style={{
-              marginLeft: 20 + (f.id % 3) * 27 + "px",
-              marginTop: -(t - f.t) * 82 + "px",
-              opacity: Math.min(1, (f.t + 0.68 - t) * 4),
-            }}
-            key={f.id}
-          >
-            {f.critical ? "✦ " : ""}
-            {f.amount > 0 && f.amount}
-            {f.blocked > 0 && <span> ◇{f.blocked}</span>}
-          </div>
-        ))}
-      {enemy?.until > t && enemy.hp > 0 && (
-        <div className="enemyBar">
-          {enemy.name}　{enemy.hp} / {enemy.max}
-          <i style={{ width: (100 * enemy.hp) / enemy.max + "%" }} />
-        </div>
-      )}
-      {p.chainUntil > t && p.combo >= 2 && (
-        <div className="chain">× {p.combo} 连击</div>
       )}
       {boss && (
         <div className={"bossBar " + (danger ? "danger" : "")}>
           {danger
             ? "撤离红圈 · " + (boss.windup - t).toFixed(1) + "s"
             : "裂隙巨兽　" + boss.hp + " / " + boss.max}
-          <i style={{ width: (100 * boss.hp) / boss.max + "%" }} />
+          <i
+            style={{ transform: "scaleX(" + fraction(boss.hp, boss.max) + ")" }}
+          />
         </div>
       )}
     </>
@@ -174,10 +203,14 @@ export function CombatHud({ g }) {
 }
 export function Vital({ g }) {
   const a = g.me;
+  const loss = !a.dead && g.loss?.until > g.clock ? g.loss : null;
+  const low = a.hp > 0 && a.hp / a.max <= 0.25;
   return (
     <div
       className={
-        "life vitals " + (a.hunter ? "ascended" : a.team ? "mutant" : "")
+        "life vitals " +
+        (a.hunter ? "ascended" : a.team ? "mutant" : "") +
+        (low ? " lowLife" : "")
       }
     >
       <div className="hp">
@@ -185,18 +218,38 @@ export function Vital({ g }) {
         <b>{a.hp}</b> / {a.max} {g.bio && <strong>{roleName(a)}</strong>}
       </div>
       <i>
-        <u style={{ width: (100 * a.hp) / a.max + "%" }} />
+        <u
+          className="lossTrace"
+          style={{
+            transform:
+              "scaleX(" + fraction(a.hp + (loss?.amount || 0), a.max) + ")",
+          }}
+        />
+        <u style={{ transform: "scaleX(" + fraction(a.hp, a.max) + ")" }} />
       </i>
-      {a.armor > 0 && (
-        <div className="armor">
-          ◇ 护盾 {a.armor}{" "}
-          {a.armorUntil > g.clock &&
-            " · " + Math.ceil(a.armorUntil - g.clock) + "s"}
-        </div>
-      )}
-      <span>
-        击杀 {a.k}　阵亡 {a.d}
-      </span>
+      <div className="vitalLine">
+        {a.armor > 0 && (
+          <div className="armor">
+            ◇ {a.armor}
+            {a.armorUntil > g.clock &&
+              " · " + Math.ceil(a.armorUntil - g.clock) + "s"}
+          </div>
+        )}
+        {loss ? (
+          <div className="loss">
+            {loss.blocked > 0 && (
+              <span>
+                {loss.broken ? "破盾" : "护盾"} −{loss.blocked}
+              </span>
+            )}
+            {loss.amount > 0 && <strong>−{loss.amount} HP</strong>}
+          </div>
+        ) : (
+          <span className="tally">
+            击杀 {a.k}　阵亡 {a.d}
+          </span>
+        )}
+      </div>
     </div>
   );
 }

@@ -1,4 +1,6 @@
 import "./field.css";
+import { FieldMap } from "./FieldMap";
+import { arrived, callReady, rallyWait } from "./mapTools.js";
 import { nextSite, titleFor, targetScore, relayColor } from "./relay.js";
 import { isFull, onFullChange, setFull } from "./fullscreen.js";
 import { signals, focusSignal, cycleSignal } from "./signals.js";
@@ -125,6 +127,7 @@ export function tone(name, enabled = true, voice = 0) {
     wave: [478, 0.42, 0.07],
     rotate: [880, 0.24, 0.042],
     relay: [1350, 0.38, 0.074],
+    rally: [960, 0.19, 0.052],
   }[name] || [680, 0.07, 0.035];
   const hz = base * (1 + Math.abs(voice % 15) * 0.038);
   const t = ctx.currentTime,
@@ -141,13 +144,30 @@ export function tone(name, enabled = true, voice = 0) {
   o.stop(t + dur);
 }
 const fmt = (n) => String(Math.ceil(n)).padStart(2, "0");
-export function Radar({ game: g, signal }) {
+export function Radar({ game: g, signal, onOpen, layer, onMark }) {
   const r = g.radius;
+  const y = layer ?? g.me?.y ?? 0;
+  const large = layer != null,
+    visible = (p) => !large || Math.abs((p.y || 0) - y) < 2.1;
   const next = nextSite(g);
   const span = r + 1;
   return (
     <svg
       className="radar"
+      role={onOpen ? "button" : undefined}
+      aria-label={onOpen ? "战术地图" : large ? "点击放置标记" : undefined}
+      onClick={
+        onOpen ||
+        (onMark
+          ? (e) => {
+              const box = e.currentTarget.getBoundingClientRect();
+              onMark(
+                (((e.clientX - box.left) / box.width) * 2 - 1) * span,
+                (((e.clientY - box.top) / box.height) * 2 - 1) * span,
+              );
+            }
+          : undefined)
+      }
       viewBox={[-span, -span, span * 2, span * 2].join(" ")}
     >
       <rect
@@ -155,16 +175,55 @@ export function Radar({ game: g, signal }) {
         y={-r}
         width={r * 2}
         height={r * 2}
-        fill="#081322af"
+        fill={large ? (g.world ? "#071421" : "#1c384c") : "#081322af"}
         stroke="#ffffff66"
         strokeWidth=".3"
       />
+      {large && (
+        <>
+          {g.world?.floors
+            .filter((f) => !f.grade && Math.abs(f.y - y) < 0.3)
+            .map((f, i) => (
+              <rect
+                key={i}
+                x={f.x - f.w / 2}
+                y={f.z - f.d / 2}
+                width={f.w}
+                height={f.d}
+                fill={f.kind === "ground" ? "#1b374d" : "#26485e"}
+                stroke="#56869e"
+                strokeWidth=".08"
+              />
+            ))}
+          <defs>
+            <pattern
+              id="fieldGrid"
+              width="5"
+              height="5"
+              patternUnits="userSpaceOnUse"
+            >
+              <path
+                d="M5 0H0V5"
+                fill="none"
+                stroke="#9addff43"
+                strokeWidth=".09"
+              />
+            </pattern>
+          </defs>
+          <rect
+            x={-r}
+            y={-r}
+            width={2 * r}
+            height={2 * r}
+            fill="url(#fieldGrid)"
+          />
+        </>
+      )}
       {g.boxes
         .filter(
           (o) =>
             !disabled(g.boxes.world, o) &&
-            (o.y == null ||
-              ((g.me?.y || 0) + 1.6 >= o.y && (g.me?.y || 0) < o.y + o.h)),
+            (o.y == null || (y + 1.6 >= o.y && y < o.y + o.h)),
         )
         .map(({ x, z, w, d }, i) => (
           <rect
@@ -173,11 +232,11 @@ export function Radar({ game: g, signal }) {
             y={z - d / 2}
             width={w}
             height={d}
-            fill="#ffffff50"
+            fill={large ? "#7695a9" : "#ffffff50"}
           />
         ))}
       {g.boxes.world?.floors
-        .filter((f) => f.grade && Math.abs((g.me?.y || 0) - f.y) <= 2.1)
+        .filter((f) => f.grade && Math.abs(y - f.y) <= 2.1)
         .map((o, i) => (
           <rect
             key={"r" + i}
@@ -190,19 +249,22 @@ export function Radar({ game: g, signal }) {
             strokeWidth=".14"
           />
         ))}
-      {g.boxes.world?.pads.map((o, i) => (
-        <circle
-          key={"pad" + i}
-          cx={o.x}
-          cy={o.z}
-          r="1.3"
-          fill="none"
-          stroke="#73f7ff"
-          strokeWidth=".4"
-        />
-      ))}
+      {(!large || y === 0) &&
+        g.boxes.world?.pads.map((o, i) => (
+          <circle
+            key={"pad" + i}
+            cx={o.x}
+            cy={o.z}
+            r="1.3"
+            fill="none"
+            stroke="#73f7ff"
+            strokeWidth=".4"
+          />
+        ))}
       {g.boxes.world?.floors
-        .filter((f) => f.kind === "linkDeck" || f.kind === "linkRamp")
+        .filter(
+          (f) => visible(f) && (f.kind === "linkDeck" || f.kind === "linkRamp"),
+        )
         .map((f, i) => (
           <rect
             key={"link" + i}
@@ -216,20 +278,22 @@ export function Radar({ game: g, signal }) {
             strokeWidth=".22"
           />
         ))}
-      {g.boxes.world?.lifts.map((l, i) => (
-        <rect
-          key={"lift" + i}
-          x={l.x - l.w / 2}
-          y={l.z - l.d / 2}
-          width={l.w}
-          height={l.d}
-          fill="#ffbc434a"
-          stroke="#ffbc43"
-          strokeWidth=".36"
-        />
-      ))}
+      {(!large || y === 0 || y === 4) &&
+        g.boxes.world?.lifts.map((l, i) => (
+          <rect
+            key={"lift" + i}
+            x={l.x - l.w / 2}
+            y={l.z - l.d / 2}
+            width={l.w}
+            height={l.d}
+            fill="#ffbc434a"
+            stroke="#ffbc43"
+            strokeWidth=".36"
+          />
+        ))}
       {g.drops.map(
         (d) =>
+          visible(d) &&
           d.ready <= g.clock &&
           (!g.opts?.online || g.clock >= PREP) && (
             <path
@@ -242,7 +306,7 @@ export function Radar({ game: g, signal }) {
             />
           ),
       )}
-      {g.objective && (
+      {g.objective && visible(g.objective) && (
         <g transform={"translate(" + g.objective.x + " " + g.objective.z + ")"}>
           <circle r="2" stroke="#fff" strokeWidth=".24" fill="#b242de" />
           <path
@@ -253,21 +317,29 @@ export function Radar({ game: g, signal }) {
         </g>
       )}
       {!!g.me?.team &&
-        g.remains?.map((a, i) => (
-          <circle key={i} cx={a.x} cy={a.z} r=".65" fill="#ff63b1" />
-        ))}
-      {signal?.key === "relay" && !!g.relayPath?.length && (
-        <polyline
-          points={g.relayPath.map((p) => p.x + "," + p.z).join(" ")}
+        g.remains
+          ?.filter(visible)
+          .map((a, i) => (
+            <circle key={i} cx={a.x} cy={a.z} r=".65" fill="#ff63b1" />
+          ))}
+      {signal && signal.key === g.routeKey && !!g.relayPath?.length && (
+        <path
+          d={g.relayPath
+            .map((p, i, path) =>
+              !visible(p)
+                ? ""
+                : (i > 0 && visible(path[i - 1]) ? "L" : "M") + p.x + "," + p.z,
+            )
+            .join(" ")}
           fill="none"
-          stroke="#80ffed"
-          strokeWidth={g.radius * 0.021}
+          stroke={signal.color}
+          strokeWidth={r * (large ? 0.013 : 0.021)}
           strokeLinecap="round"
           strokeLinejoin="round"
-          strokeDasharray="1.2 .77"
+          strokeDasharray={large ? "1 .43" : "1.2 .77"}
         />
       )}
-      {g.relay && (
+      {g.relay && visible(g.relay) && (
         <circle
           cx={g.relay.x}
           cy={g.relay.z}
@@ -278,7 +350,7 @@ export function Radar({ game: g, signal }) {
           fillOpacity=".3"
         />
       )}
-      {(g.previewSites || (next ? [next] : [])).map((zone) => (
+      {(g.previewSites || (next ? [next] : [])).filter(visible).map((zone) => (
         <g key={zone.letter} transform={`translate(${zone.x} ${zone.z})`}>
           <circle
             r={g.radius * 0.124}
@@ -298,7 +370,7 @@ export function Radar({ game: g, signal }) {
           </text>
         </g>
       ))}
-      {signal && signal.key !== "relay" && (
+      {signal && visible(signal.point) && signal.key !== "relay" && (
         <g transform={`translate(${signal.point.x} ${signal.point.z})`}>
           <circle r="2.75" fill="none" stroke="#011220" strokeWidth="1.25" />
           <circle
@@ -315,13 +387,14 @@ export function Radar({ game: g, signal }) {
         .map(
           (a) =>
             !a.dead &&
+            visible(a) &&
             !hidden(g.me, a, g.clock) &&
             !(a.team && fogged(g.me, g.clouds, g.clock)) && (
               <circle
                 key={a.id}
                 cx={a.x}
                 cy={a.z}
-                r=".88"
+                r={large ? 0.57 : 0.88}
                 opacity={Math.abs((a.y || 0) - (g.me.y || 0)) > 2.5 ? 0.5 : 1}
                 fill={
                   a.boss
@@ -337,7 +410,31 @@ export function Radar({ game: g, signal }) {
               />
             ),
         )}
-      {g.me && (
+      {[g.rally, g.pin].map(
+        (p, i) =>
+          p &&
+          visible(p) && (
+            <g
+              key={i}
+              transform={
+                "translate(" +
+                p.x +
+                " " +
+                p.z +
+                ") scale(" +
+                (large ? 0.74 : 1) +
+                ")"
+              }
+              fill={i ? "#ffce65" : "#71efff"}
+              stroke="#05192b"
+              strokeWidth=".25"
+            >
+              <path d="M0 .2L-1.52 -1.8A1.8 1.8 0 1 1 1.52 -1.8Z" />
+              <circle cy="-2.8" r=".63" fill="#071828" />
+            </g>
+          ),
+      )}
+      {g.me && visible(g.me) && (
         <path
           transform={
             "translate(" +
@@ -447,7 +544,7 @@ function BladeStatus({ g, w }) {
     </>
   );
 }
-function Signal({ s, manual, touch, onClick }) {
+function Signal({ s, manual, touch, onClick, reached }) {
   const relay = s?.key === "relay" ? s.point : null;
   const detail = !s
     ? "指引关"
@@ -481,7 +578,7 @@ function Signal({ s, manual, touch, onClick }) {
             strokeWidth={3}
             style={{ transform: "rotate(" + s.angle + "rad)" }}
           />
-          <b>{s.label}</b>
+          <b>{reached ? "已抵达" : s.label}</b>
           <strong>{Math.round(s.distance)}m</strong>
         </>
       )}
@@ -514,15 +611,26 @@ function Hud({ g, input, action }) {
       {net && t >= PREP - 5 && t < PREP && <div className="alarmEdge" />}
       {net && g.changed > t && <div key={g.changed} className="mutating" />}
       <div className="telemetry">
+        {net &&
+          (g.stalled ? (
+            <span className="netLate">同步延迟　</span>
+          ) : (
+            g.latency != null && (
+              <span className={g.latency > 130 ? "netLate" : ""}>
+                {Math.round(g.latency)} ms　
+              </span>
+            )
+          ))}
         {g.world ? "高度 " + (p.y || 0).toFixed(1) + " m　" : ""}
         {qualities[g.opts.quality]}　{g.fps ? g.fps + " FPS" : ""}
       </div>
       {g.scoped && <Scope g={g} />}
-      <Radar game={g} signal={signal} />
+      <Radar game={g} signal={signal} onOpen={() => action("KeyM")} />
       {list.length > 0 && (
         <Signal
           s={signal}
           manual={signal?.key === g.focusKey}
+          reached={signal?.key === "pin" && arrived(g, signal.point)}
           touch={g.opts.touch}
           onClick={() => action("KeyT")}
         />
@@ -636,6 +744,9 @@ function Hud({ g, input, action }) {
       {g.damage > t && <div className="red" />}
       <CombatHud g={g} />
       <Vital g={g} />
+      {g.callText && g.callUntil > t && (
+        <div className="callHint">{g.callText}</div>
+      )}
       {g.charge > 0 && (
         <div className="powering">
           重刀蓄力
@@ -740,8 +851,8 @@ function Hud({ g, input, action }) {
       )}
       {!g.opts.touch && t < (g.bio ? 5 : 9) && (
         <div className="hint">
-          WASD 移动　空格 跳跃　左键 攻击　右键 狙击开镜或重刀　R 换弹　1–3
-          切换　B 背包　T 指引　Tab 战绩　Esc {net ? "菜单" : "暂停"}
+          WASD 移动　Shift 冲刺　空格 跳跃　B 背包　M 地图　
+          {net ? "H 集合　" : ""}T 指引　Tab 战绩
         </div>
       )}
     </div>
@@ -811,6 +922,10 @@ export default function Battle({ options, exit, save, replay, link }) {
         }
         if (type === "wave") return playTone(type, options.volume);
         if (type === "kill") award(game, b);
+        if ((type === "hurt" || type === "infect") && game.mapOpen) {
+          game.mapOpen = false;
+          lock();
+        }
         if (type === "hurt" && b?.hp === 0) game.lastNemesis = b.attacker;
         if (["load", "switch", "nova", "shot", "wind", "slice"].includes(type))
           game.inspectAt = null;
@@ -872,20 +987,25 @@ export default function Battle({ options, exit, save, replay, link }) {
       input,
       (key) => (key === "fire" ? game.fire() : game.heavy()),
       rotate,
-      () => !look && !paused && !game.bagOpen && !game.me.dead,
+      () => !look && !paused && !game.bagOpen && !game.mapOpen && !game.me.dead,
     );
+    function releaseInputs() {
+      keys = {};
+      clear();
+      for (const key in input) input[key] = 0;
+      stick = look = null;
+      game.clearJump();
+      game.aim = false;
+      game.idle?.();
+    }
     function pause() {
       if (!view) return;
       game.bagOpen = false;
+      game.mapOpen = false;
       if (paused || game.done) return;
       sound?.mute(true);
       paused = true;
-      keys = {};
-      clear();
-      for (const k in input) input[k] = 0;
-      game.aim = false;
-      game.idle?.();
-      stick = look = null;
+      releaseInputs();
       setStatus("pause");
       unlock();
     }
@@ -907,7 +1027,7 @@ export default function Battle({ options, exit, save, replay, link }) {
     if (touch && options.gyro)
       on(window, "devicemotion", (e) => {
         const r = e.rotationRate;
-        if (!view || paused || game.bagOpen || !r) return;
+        if (!view || paused || game.bagOpen || game.mapOpen || !r) return;
         const dt =
           clamp((e.interval || 16) / 1000, 0.004, 0.05) *
           (options.gyroSens || 1) *
@@ -918,6 +1038,36 @@ export default function Battle({ options, exit, save, replay, link }) {
       });
     function action(k) {
       if (!view) return;
+      if (k === "KeyH" && link && !game.bagOpen && !game.me.dead) {
+        if (callReady(game)) game.callRally();
+        else {
+          const wait = rallyWait(game);
+          game.callText = wait
+            ? wait + " 秒后可集合"
+            : game.stalled
+              ? "等待同步"
+              : "落地后可集合";
+          game.callUntil = game.clock + 1.25;
+        }
+        return;
+      }
+      if ((k === "KeyM" && !game.bagOpen) || game.mapOpen) {
+        if (k !== "KeyM" && k !== "Escape") return;
+        if (game.echo.clip || game.me.dead) return;
+        game.mapOpen = !game.mapOpen;
+        if (game.mapOpen) {
+          releaseInputs();
+          locked = false;
+          unlock();
+          if (!link) sound?.mute(true);
+        } else {
+          last = performance.now();
+          if (!link) sound?.mute(false);
+          lock();
+        }
+        tick((x) => x + 1);
+        return;
+      }
       if (game.bagOpen) {
         if (/^(Digit|Numpad)[1-6]$/.test(k)) {
           if (!game.canPack) return;
@@ -930,12 +1080,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       }
       if (k === "KeyB") {
         game.bagOpen = true;
-        keys = {};
-        clear();
-        for (const key in input) input[key] = 0;
-        game.aim = false;
-        game.idle?.();
-        stick = look = null;
+        releaseInputs();
         locked = false;
         unlock();
         tick((x) => x + 1);
@@ -952,6 +1097,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       if (/^Digit[456]$/.test(k))
         game.choose?.(game.options?.[Number(k[5]) - 4]);
       if (k === "KeyZ") game.toggleZoom();
+      if (k === "Space" && !game.me.dead) input.hop = true;
       if (k === "KeyT" && !game.scoped) cycleSignal(game);
 
       if (k === "KeyV") game.heavy();
@@ -988,7 +1134,7 @@ export default function Battle({ options, exit, save, replay, link }) {
         if (["KeyX", "Escape"].includes(e.code)) game.echo.skip();
         return;
       }
-      if (!paused && game.bagOpen) {
+      if (!paused && (game.bagOpen || game.mapOpen)) {
         e.preventDefault();
         if (!e.repeat) action(e.code);
         return;
@@ -1004,7 +1150,7 @@ export default function Battle({ options, exit, save, replay, link }) {
     });
     on(c, "contextmenu", (e) => e.preventDefault());
     on(c, "wheel", (e) => {
-      if (!view || paused || game.bagOpen) return;
+      if (!view || paused || game.bagOpen || game.mapOpen) return;
       if (game.scoped) {
         if (game.canZoom) game.deepZoom = e.deltaY < 0;
       } else game.switch((game.slot + (e.deltaY > 0 ? 1 : 2)) % 3);
@@ -1014,6 +1160,7 @@ export default function Battle({ options, exit, save, replay, link }) {
       if (
         !view ||
         paused ||
+        game.mapOpen ||
         game.bagOpen ||
         e.sourceCapabilities?.firesTouchEvents
       )
@@ -1037,7 +1184,14 @@ export default function Battle({ options, exit, save, replay, link }) {
       if (e.button === 2) input.alt = false;
     });
     on(c, "pointerdown", (e) => {
-      if (!view || paused || game.bagOpen || e.pointerType === "mouse") return;
+      if (
+        !view ||
+        paused ||
+        game.bagOpen ||
+        game.mapOpen ||
+        e.pointerType === "mouse"
+      )
+        return;
       e.preventDefault();
       c.setPointerCapture(e.pointerId);
       const custom = options.layout?.stick;
@@ -1056,13 +1210,21 @@ export default function Battle({ options, exit, save, replay, link }) {
     on(document, "mousemove", (e) => {
       if (
         !paused &&
+        !game.mapOpen &&
         !game.bagOpen &&
         (locked || (e.target === c && e.buttons && !touch))
       )
         rotate(e.movementX, e.movementY);
     });
     on(c, "pointermove", (e) => {
-      if (!view || paused || game.bagOpen || e.pointerType === "mouse") return;
+      if (
+        !view ||
+        paused ||
+        game.bagOpen ||
+        game.mapOpen ||
+        e.pointerType === "mouse"
+      )
+        return;
       if (e.pointerId === stick?.id) {
         Object.assign(
           input,
@@ -1106,7 +1268,8 @@ export default function Battle({ options, exit, save, replay, link }) {
         tick((x) => x + 1);
         return;
       }
-      if (paused) return;
+      if (paused || (game.mapOpen && !link)) return;
+      if (game.mapOpen && game.me.dead) game.mapOpen = false;
       let dt = Math.min(0.12, Math.max(0, (now - last) / 1000));
       last = now;
       const k = (s) => keys[s] || 0;
@@ -1122,6 +1285,7 @@ export default function Battle({ options, exit, save, replay, link }) {
         run: k("ShiftLeft") || (touch && input.run),
         crouch: k("KeyC") || input.crouch || 0,
         jump: k("Space") || input.jump,
+        hop: input.hop,
         fire: input.fire,
         alt: !game.gun.cap && !!(k("KeyV") || input.alt),
       };
@@ -1130,6 +1294,7 @@ export default function Battle({ options, exit, save, replay, link }) {
         const step = Math.min(0.025, dt),
           wave = game.wave;
         game.step(step, state);
+        input.hop = state.hop = false;
         if (game.wave !== wave) game.waveTime = game.clock + 2;
         dt -= step;
       }
@@ -1192,7 +1357,10 @@ export default function Battle({ options, exit, save, replay, link }) {
       {(status === "play" || status === "review") && g && (
         <Cinema g={g} action={action} link={link} />
       )}
-      {status === "play" && g && !g.echo.clip && (
+      {status === "play" && g?.mapOpen && !g.echo.clip && (
+        <FieldMap g={g} Radar={Radar} action={action} />
+      )}
+      {status === "play" && g && !g.echo.clip && !g.mapOpen && (
         <>
           <Hud g={g} input={input} action={action} />
           <Skills g={g} />
@@ -1401,8 +1569,12 @@ export default function Battle({ options, exit, save, replay, link }) {
                   : "WASD 移动，Shift 冲刺，空格跳跃，C 下蹲。左键攻击，右键或 V 重刀，狙击时点按右键或 Z 依次开镜、放大、退镜。R 换弹，1–3 切换装备，B 选背包。"}
                 <br />
                 {touch
-                  ? "点按指引切换目标。"
-                  : "T 切换补给指引，I 检视，X 跳过回放或切换观战。"}
+                  ? "点按小地图放置标记，点按指引切换目标。"
+                  : "M 打开战术地图，T 切换指引，I 检视，X 跳过回放或切换观战。"}
+                {link &&
+                  (touch
+                    ? "地图内可呼叫同阵营队友集合。"
+                    : "H 在当前位置呼叫队友集合。")}
                 {g?.hot
                   ? "独占热区每秒 1 分，参与得分每次 +2 XP。争夺时暂停计分，每 30 秒换区。"
                   : "备弹耗尽可拾取蓝箱。"}

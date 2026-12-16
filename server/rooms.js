@@ -206,6 +206,7 @@ export function attachRooms(server) {
       if (room.match) {
         if (room.between) return;
         if (m.op === "input") room.match.input(id, m);
+        if (m.op === "rally") room.match.callRally(id);
         return;
       }
       if (m.op === "ready") {

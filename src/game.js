@@ -386,6 +386,7 @@ export class Match {
       this.reserve = [0, 0, 0];
       this.refill();
       this.reload = this.pitch = this.jump = this.vy = 0;
+      this.clearJump();
       this.aim = false;
     }
   }
@@ -988,6 +989,10 @@ export class Match {
     }
     if (!this.done && (this.hot || this.bio)) tickRelay(this, dt, clear);
   }
+  clearJump() {
+    this.jumpHeld = false;
+    this.jumpBuffer = this.ledgeGrace = 0;
+  }
   control(dt, input) {
     const a = this.me;
     if (a.dead) return;
@@ -1041,13 +1046,27 @@ export class Match {
       (x * Math.sin(a.yaw) - z * Math.cos(a.yaw)) * s,
     );
     const scale = a.full ? Math.sqrt(stats(a)[2]) : 1;
-    if (this.world) fall(this.world, a, this.clock, dt, input.jump, scale);
-    else {
-      if (input.jump && !this.jump) this.vy = 5 * scale;
+    // A tap may start and finish between two simulation frames. Keep one
+    // press for the next landing and allow a small step off a ledge.
+    if (input.hop || (input.jump && !this.jumpHeld)) this.jumpBuffer = 0.125;
+    this.jumpHeld = !!input.jump;
+    const jump = this.jumpHeld || this.jumpBuffer > 0;
+    if (this.world) {
+      if (!a.air) this.ledgeGrace = 0.085;
+      if (a.air && a.dy <= 0 && this.ledgeGrace > 0 && jump) a.dy = 5.7 * scale;
+      fall(this.world, a, this.clock, dt, jump, scale);
+      if (a.air && a.dy > 0) this.ledgeGrace = this.jumpBuffer = 0;
+      this.ledgeGrace = Math.max(0, this.ledgeGrace - dt);
+    } else {
+      if (jump && !this.jump) {
+        this.vy = 5 * scale;
+        this.jumpBuffer = 0;
+      }
       this.vy -= dt * 15;
       this.jump = Math.max(0, this.jump + this.vy * dt);
       a.jump = this.jump;
     }
+    this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
     if (
       a.team &&
       (a.x !== oldX || a.z !== oldZ || a.air || this.jump || input.jump)

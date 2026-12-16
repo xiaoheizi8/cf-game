@@ -177,62 +177,380 @@
   gap: 4px;
   font-size: 13px;
 }
-.hud .impact,
+
+.hud .vitals {
+  padding-inline: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.vitals .hp strong {
+  padding-left: 8px;
+}
+.vitals i {
+  position: relative;
+  overflow: hidden;
+}
+.vitals i u {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  transition: transform 90ms ease-out;
+}
+.vitals i .lossTrace {
+  background: #ff9863;
+  transition: transform 0.32s ease;
+}
+.vitalLine,
+.vitalLine .loss {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.vitalLine {
+  justify-content: space-between;
+}
+.vitalLine .armor {
+  margin: 0;
+}
+.vitalLine .loss {
+  font-weight: 800;
+  color: #ffafa0;
+}
+.vitals.lowLife {
+  --accent: #ff795f;
+}
+.vitals.lowLife .hp b {
+  color: #ff9b80;
+}
+.hud .red {
+  display: none;
+}
 .hud .criticalLife,
 .hud .sweep {
-  inset: 0;
   pointer-events: none;
+  inset: 0;
 }
-.impact {
-  --glow: #47dbff;
-  box-shadow: inset 0 0 90px var(--glow);
-  background: radial-gradient(transparent 45%, #4bdaff45);
-  animation: surge 0.7s ease-out forwards;
+.hud .criticalLife {
+  box-shadow: inset 0 0 5vmin #fe452357;
 }
-.impact.awaken {
-  animation-duration: 1.5s;
-}
-.impact.rush,
-.impact.evolve {
-  --glow: #b9ff49;
-}
-.impact strong {
-  position: absolute;
-  top: 25%;
+.hud .incoming {
+  top: 50%;
   left: 50%;
-  transform: translateX(-50%) skew(-8deg);
-  font-weight: 1000;
+  width: clamp(64px, 15vmin, 134px);
+  aspect-ratio: 1;
+  fill: #ff6b50;
+  stroke: #361524;
+  stroke-width: 1.1;
+}
+.hud .incoming.shielded {
+  fill: #6feeff;
+  stroke: #0a2f44;
+}
+
+/* Keep the reticle, right thumb and objective banners clear. */
+.hud .combatRail {
+  right: calc(50% + clamp(43px, 10vmin, 108px));
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  width: clamp(170px, 15vw, 225px);
+  justify-items: end;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+.hud:has(.board) .combatRail,
+.hud:has(.board) .incoming {
+  display: none;
+}
+.combatRail > * {
+  position: relative;
+  padding: 5px 9px;
+  width: max-content;
+  max-width: 100%;
+  min-width: 0;
+  background: linear-gradient(90deg, #061726b8, #041522eb);
+  border-right: 2px solid var(--marker, #bdd3e2);
+}
+.combatRail .impact {
+  --marker: #72eaff;
+  color: var(--marker);
+}
+.combatRail .impact.rush,
+.combatRail .impact.evolve {
+  --marker: #b9ff75;
+}
+.combatRail .hitReadout {
+  --marker: #ff9681;
+}
+.combatRail .hitReadout:has(.crit) {
+  --marker: var(--y);
+}
+.combatRail .hitReadout:has(.shieldHit):not(:has(.dmg b)) {
+  --marker: #73e7ff;
+}
+.combatRail .dmg,
+.combatRail .chain,
+.combatRail .enemyBar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+}
+.combatRail .dmg {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.dmg b,
+.chain b {
+  font: italic 900 23px/1.1 Arial;
+  color: white;
+}
+.dmg.crit b,
+.criticalMark,
+.combatRail .chain,
+.chain b {
+  color: var(--y);
+}
+.combatRail .criticalMark {
+  color: var(--y);
+  font-size: 1.18em;
+}
+.combatRail .dmg .hitCount,
+.combatRail small {
+  color: #c1d5e7;
+  font-size: 0.92em;
+}
+.combatRail .enemyBar {
+  padding: 2px 0;
   white-space: nowrap;
-  color: var(--glow);
-  font-size: clamp(22px, 3.2vw, 56px);
-  letter-spacing: 0.07em;
-  text-shadow:
-    0 3px 14px #011720,
-    0 1px 3px #011720;
+  font-size: 0.95em;
 }
-@keyframes surge {
-  0% {
-    opacity: 0.5;
-    scale: 1;
+.combatRail .enemyBar span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #dceaff;
+}
+.combatRail .enemyBar em {
+  color: #7beaff;
+  font-style: normal;
+}
+.combatRail .chain {
+  --marker: var(--y);
+}
+.combatRail .chain b {
+  font-size: 1.25em;
+}
+.enemyBar i,
+.bossBar i,
+.chain i {
+  position: absolute;
+  width: 100%;
+  bottom: -1px;
+  left: 0;
+  height: 3px;
+  transform-origin: left;
+  background: var(--marker, #ff6545);
+  transition: transform 0.14s ease-out;
+}
+.chain i {
+  height: 2px;
+  transition-duration: 60ms;
+}
+.hud .bossBar {
+  top: 20%;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  font-weight: 900;
+  font-size: 14px;
+  padding: 5px 12px;
+  min-width: min(330px, 60vw);
+  background: #05121ecf;
+  color: #ffb7aa;
+}
+.hud .bossBar.danger {
+  color: white;
+  background: #971905ef;
+}
+.hud:has(.shieldHit) .reticle span {
+  color: #78ebff;
+}
+.hud:has(.crit) .reticle span {
+  color: var(--y);
+}
+.hud:has(.incoming) .note {
+  top: 59%;
+}
+.hud:has(.progressNews) .pickup {
+  top: auto;
+  bottom: 20%;
+}
+.battle .award {
+  white-space: normal;
+  text-align: right;
+  right: calc(50% + clamp(43px, 10vmin, 108px));
+  left: auto;
+  top: calc(50% + 72px);
+  bottom: auto;
+  transform: none;
+  font-size: 15px;
+  max-width: min(245px, 29vw);
+  line-height: 1.3;
+  animation: none;
+}
+.battle .award span {
+  display: inline;
+  font-size: 1.15em;
+  margin-right: 4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .combatRail .impact,
+  .battle .award {
+    animation: cueIn 0.14s ease-out;
   }
-  20%,
-  64% {
-    opacity: 1;
-    scale: 1;
+  .combatRail b {
+    animation: confirmHit 0.14s ease-out;
   }
-  100% {
-    opacity: 0;
+  .hud .criticalLife {
+    animation: lowHealth 1.6s ease-in-out infinite alternate;
+  }
+  @keyframes lowHealth {
+    to {
+      opacity: 0.56;
+    }
+  }
+  @keyframes cueIn {
+    from {
+      opacity: 0;
+      transform: translateY(5px);
+    }
+  }
+  @keyframes confirmHit {
+    from {
+      transform: scale(1.13);
+    }
   }
 }
-.criticalLife {
-  box-shadow: inset 0 0 82px #ff38217d;
-  animation: pulseLife 1.6s infinite alternate;
-}
-@keyframes pulseLife {
-  to {
-    opacity: 0.45;
+@media (pointer: coarse), (max-height: 620px), (max-width: 750px) {
+  .hud .combatRail {
+    width: clamp(114px, 20vw, 159px);
+    font-size: 11px;
+    gap: 4px;
+  }
+  .combatRail > * {
+    padding: 3px 6px;
+  }
+  .combatRail .dmg b {
+    font-size: 17px;
+  }
+  .combatRail .enemyBar small {
+    display: none;
+  }
+  .combatRail .enemyBar {
+    font-size: 11px;
+  }
+  .battle .award {
+    font-size: 11px;
+    top: calc(50% + 56px);
+    max-width: 20vw;
+  }
+  .battle .hud .vitals {
+    min-width: 115px;
+    font-size: 11px;
+    padding: 5px 7px;
+  }
+  .vitals .hp strong {
+    font-size: 10px;
+  }
+  .hud .vitals .hp b {
+    font-size: 18px;
+  }
+  .vitals i {
+    height: 4px;
+    margin: 3px 0;
+  }
+  .vitalLine:has(.armor) .tally {
+    display: none;
+  }
+  .hud .bossBar {
+    top: 25%;
+    min-width: 170px;
+    font-size: 11px;
+    padding: 2px 6px;
+  }
+  .hud:has(.bossBar) .centerMsg {
+    top: 34%;
+  }
+  .battle .centerMsg {
+    font-size: 16px;
+    top: 30%;
+    width: 75%;
   }
 }
+@media (max-width: 740px) and (orientation: landscape) {
+  .battle .hud .vitals {
+    left: calc(2% + 85px);
+    min-width: 100px;
+    font-size: 10px;
+    padding-inline: 5px;
+  }
+  .hud .vitals .hp svg {
+    display: none;
+  }
+  .hud .vitals .hp {
+    gap: 3px;
+  }
+  .hud .vitals .hp strong {
+    padding-left: 2px;
+  }
+  .hud .vitals .hp b {
+    font-size: 15px;
+  }
+  .vitalLine,
+  .vitalLine .loss {
+    gap: 4px;
+  }
+  .hud .combatRail,
+  .battle .award {
+    width: 18vw;
+    max-width: 18vw;
+    right: calc(50% + 37px);
+  }
+  .combatRail .dmg b {
+    font-size: 15px;
+  }
+  .combatRail .dmg {
+    column-gap: 3px;
+  }
+  .combatRail .enemyBar {
+    font-size: 10px;
+    gap: 3px;
+  }
+  .combatRail .enemyBar:has(em) span {
+    display: none;
+  }
+  .combatRail .dmg:has(.shieldHit) .hitCount {
+    flex-basis: 100%;
+    text-align: right;
+  }
+  .battle .hud .vitals .vitalLine {
+    font-size: 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vitals i u,
+  .enemyBar i,
+  .bossBar i,
+  .chain i {
+    transition: none;
+  }
+}
+
 .sweep:before,
 .sweep:after {
   content: "";
@@ -259,138 +577,7 @@
     opacity: 0;
   }
 }
-.hud .incoming {
-  top: 50%;
-  left: 50%;
-  width: clamp(90px, 26vmin, 220px);
-  aspect-ratio: 1;
-  border: 7px solid transparent;
-  border-top-color: #ff4b39;
-  filter: drop-shadow(0 0 4px #8c1711);
-  border-radius: 50%;
-}
-.loss,
-.chain,
-.dmg,
-.enemyBar,
-.bossBar {
-  font-weight: 900;
-  left: 50%;
-  text-align: center;
-  transform: translateX(-50%);
-  white-space: nowrap;
-}
-.dmg {
-  top: 43%;
-  font: italic 1000 clamp(23px, 2.15vw, 44px) Arial;
-  color: #fff;
-  filter: drop-shadow(1px 2px 1px #061321);
-}
-.dmg.crit,
-.chain {
-  color: var(--y);
-}
-.loss {
-  top: 70%;
-  background: #210b13bf;
-  color: #ff9484;
-  padding: 3px 8px;
-}
-.chain {
-  top: 61%;
-  font-style: italic;
-  font-size: 1.2em;
-}
-.enemyBar,
-.bossBar {
-  top: 38%;
-  font-size: 14px;
-  background: #05121ecf;
-  min-width: 150px;
-  padding: 5px 12px;
-  margin: 0;
-  border-bottom: 4px solid #4b3636;
-}
-.bossBar {
-  top: 20%;
-  min-width: min(330px, 60vw);
-  color: #ffb7aa;
-}
-.hud:has(.bossBar) .impact strong {
-  top: 30%;
-  font-size: clamp(18px, 2vw, 32px);
-}
-.hud:has(.impact) .centerMsg {
-  visibility: hidden;
-}
-.hud:has(.bossBar) .enemyBar {
-  display: none;
-}
-.hud:has(.pickup) .chain {
-  top: 73%;
-}
-.hud .vitals {
-  padding-inline: 13px;
-}
-.vitals .hp strong {
-  padding-left: 8px;
-}
-.bossBar.danger {
-  background: #971905ef;
-  color: white;
-}
-.enemyBar i,
-.bossBar i {
-  position: absolute;
-  bottom: -4px;
-  left: 0;
-  height: 4px;
-  background: #ff6545;
-  transition: width 0.14s;
-}
 @media (max-height: 620px), (max-width: 750px) {
-  .vitals {
-    min-width: 115px;
-    padding: 5px 7px;
-    font-size: 11px;
-  }
-  .hp strong {
-    font-size: 10px;
-  }
-  .hp b {
-    font-size: 18px;
-  }
-  .vitals i {
-    height: 4px;
-    margin: 3px 0;
-  }
-  .enemyBar,
-  .bossBar,
-  .loss,
-  .chain {
-    font-size: 11px;
-    padding: 2px 6px;
-  }
-  .bossBar {
-    top: 25%;
-    min-width: 170px;
-  }
-  .hud:has(.bossBar) .impact strong {
-    top: 34%;
-    font-size: 16px;
-  }
-  .impact strong {
-    top: 25%;
-    font-size: 18px;
-  }
-  .hud:has(.bossBar) .centerMsg {
-    top: 34%;
-  }
-  .battle .centerMsg {
-    font-size: 16px;
-    top: 30%;
-    width: 75%;
-  }
   .skills button,
   .skills span {
     font-size: 12px;
@@ -468,9 +655,5 @@
   .sweep:before,
   .sweep:after {
     display: none;
-  }
-  .impact {
-    background: none;
-    box-shadow: none;
   }
 }

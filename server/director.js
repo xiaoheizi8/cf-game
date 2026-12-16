@@ -1,5 +1,5 @@
 import { hidden, fogged, canCast } from "../src/mutation.js";
-import { clear, dist } from "../src/game.js";
+import { clear, dist, free } from "../src/game.js";
 import { pace, PREP } from "../src/rules.js";
 import { unlock } from "../src/combat.js";
 
@@ -38,6 +38,72 @@ export function fillRoster(roster, size, tempo = 1, level = 1) {
 }
 const turn = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
+// Allocate a few nearby responders per side. Share the short list instead of
+// making every bot independently converge on the centre of the same marker.
+function response(room, p) {
+  const t = room.clock;
+  const beacon =
+    room.relay?.claimed == null && room.relay?.end > t ? room.relay : null;
+  const mark = room.rally(p.team);
+  if (!beacon && !mark) return null;
+  const teams = (room.responders ??= []);
+  let plan = teams[p.team];
+  if (!plan || plan.at <= t || plan.beacon !== beacon || plan.mark !== mark) {
+    const goals = new Map();
+    for (const goal of [mark, beacon]) {
+      if (!goal) continue;
+      const candidates = [];
+      for (const c of room.players.values()) {
+        const a = c.sim.me;
+        if (
+          !a.bot ||
+          a.dead ||
+          a.out ||
+          a.team !== p.team ||
+          a.id === goal.by ||
+          a.veil > t ||
+          goals.has(a.id)
+        )
+          continue;
+        const d = dist(a, goal);
+        if (d > (goal === mark ? 16 : 22)) continue;
+        const foe = c.brain?.foe;
+        if (
+          foe &&
+          !foe.dead &&
+          foe.team !== a.team &&
+          dist(a, foe) < (goal === mark ? 7 : 2.5)
+        )
+          continue;
+        const cost =
+          d +
+          Math.abs((a.y || 0) - (goal.y || 0)) -
+          (plan?.goals.get(a.id) === goal ? 3 : 0);
+        candidates.push({ cost, id: a.id });
+      }
+      candidates.sort((a, b) => a.cost - b.cost || a.id - b.id);
+      const slots = goal === mark ? 2 : room.units.length >= 32 ? 3 : 2;
+      for (let i = 0; i < Math.min(slots, candidates.length); i++)
+        goals.set(candidates[i].id, goal);
+    }
+    plan = teams[p.team] = { at: t + 0.6, mark, beacon, goals };
+  }
+  return plan.goals.get(p.id);
+}
+
+function waypoint(sim, brain) {
+  const p = sim.me,
+    goal = brain.destination;
+  if (
+    brain.responding &&
+    dist(p, goal) < 1.65 &&
+    Math.abs((p.y || 0) - (goal.y || 0)) < 0.4 &&
+    clear(p, goal, sim.boxes)
+  )
+    return p;
+  return sim.guide(p, goal);
+}
+
 // Make decisions at irregular intervals. Integrate movement at the normal room tick rate.
 export function direct(c, match, dt) {
   const { sim } = c,
@@ -59,20 +125,46 @@ export function direct(c, match, dt) {
   );
   const instinct = [0.94, 1.07, 1, 0.91][style];
   const rate = pace(sim.opts.tempo) * (0.84 + 0.16 * rank) * instinct;
+  const changed = brain.team !== p.team || t - c.at > 0.5;
+  if (changed) {
+    sim.guide.reset?.(p);
+    brain.dx =
+      brain.dz =
+      brain.escape =
+      brain.checked =
+      brain.rest =
+      brain.detour =
+        0;
+    brain.last = null;
+    brain.mate = null;
+  }
   if (
     t >= brain.next ||
-    brain.team !== p.team ||
+    changed ||
+    (brain.responding &&
+      (brain.pickup === match.relay
+        ? brain.pickup.claimed != null || brain.pickup.end <= t
+        : brain.pickup !== match.rally(p.team))) ||
     brain.foe?.team === p.team ||
     brain.foe?.dead
   ) {
     brain.team = p.team;
     brain.next = t + (0.17 + Math.random() * 0.2) / rate;
-    if (!brain.checked || t >= brain.checked) {
+    if (
+      t >= brain.checked ||
+      (brain.mate && (brain.mate.team !== p.team || brain.mate.dead))
+    ) {
       brain.checked = t + 1.1 + match.random() * 0.65;
       brain.mate = null;
       let score = Infinity;
       for (const mate of match.units) {
-        if (mate === p || mate.dead || mate.team !== p.team) continue;
+        if (
+          mate === p ||
+          mate.dead ||
+          mate.team !== p.team ||
+          Math.abs((mate.y || 0) - (p.y || 0)) > 2
+        )
+          continue;
         const d = dist(mate, p);
         const priority = d + (mate.bot ? 2 : 0) - (mate.hunter ? 4 : 0);
         if (d > 3 && d < 16 && priority < score) {
@@ -96,13 +188,19 @@ export function direct(c, match, dt) {
           (mist && dist(a, p) > 4)
         )
           continue;
+        const occupied = p.team
+          ? Math.max(
+              0,
+              (match.focus?.get(a.id) || 0) - Number(brain.focusId === a.id),
+            )
+          : 0;
         const cost =
           dist(a, p) +
-          (p.team ? (match.focus?.get(a.id) || 0) * 0.9 : 0) +
+          occupied * 0.9 +
           (clear(a, p, sim.boxes) ? 0 : 11) +
           (a.shield > 0 ? 4 : 0) -
           (a.hp < a.max * 0.28 ? rank : 0) -
-          (a === brain.foe ? 1 : 0);
+          (a === brain.foe ? 1.7 : 0);
         if (cost < best) {
           target = a;
           best = cost;
@@ -160,23 +258,18 @@ export function direct(c, match, dt) {
     brain.pickup =
       best > 3 &&
       (o &&
-      (o.type === "chest" || (o.type === "air" && !p.team && !p.hunter)) &&
+      ((o.type === "chest" && !p.prize) ||
+        (o.type === "air" && !p.team && !p.hunter)) &&
       p.id % 3 === 1
         ? o
         : loot ||
           (!p.team && p.hp < 50 && med?.ready <= t && dist(p, med) < 8
             ? med
             : null));
-    const beacon = match.relay;
-    if (
-      beacon &&
-      beacon.claimed == null &&
-      p.id % 3 === 1 &&
-      dist(p, beacon) < 21 &&
-      best > 2.5 &&
-      !(p.veil > t)
-    )
-      brain.pickup = beacon;
+    const task = response(match, p);
+    brain.responding =
+      !!task && best > (task === match.relay ? 2.5 : 7) && !(p.veil > t);
+    if (brain.responding) brain.pickup = task;
     const mate = brain.mate;
     const regroup =
       !p.team &&
@@ -187,7 +280,7 @@ export function direct(c, match, dt) {
       !mate.team &&
       best > 6 &&
       dist(p, mate) > 5;
-    if (style === 1 && !p.team && best > 6 && !brain.pickup)
+    if (match.started && style === 1 && !p.team && best > 6 && !brain.pickup)
       brain.pickup = sim.drops.find(
         (d) => d.ready <= t && dist(d, p) < 12 && d.type !== 0,
       );
@@ -203,36 +296,49 @@ export function direct(c, match, dt) {
       !p.hunter &&
       clear(p, target, sim.boxes) &&
       !brain.pickup;
-    if (t > (brain.stuckAt || 0)) {
+    if (t >= (brain.stuckAt || 0)) {
       if (
         brain.last &&
         dist(p, brain.last) < 0.35 &&
-        dist(p, goal) > 2 &&
-        brain.node !== p
+        dist(p, goal) > 1.6 &&
+        brain.node !== p &&
+        !p.air &&
+        !brain.holding &&
+        Math.hypot(brain.dx, brain.dz) > 0.38
       ) {
         sim.guide.reset?.(p);
-        brain.escape = t + 0.55;
-        brain.sign *= -1;
+        // A clear eye-level ray is not proof that the whole actor fits
+        // below a staircase. Give the pathfinder time to route around it.
+        brain.detour = t + 1.4;
+        brain.escape = t + 0.48;
+        const sx = Math.cos(p.yaw) * brain.sign,
+          sz = Math.sin(p.yaw) * brain.sign;
+        if (!free({ x: p.x + sx, y: p.y, z: p.z + sz }, sim.boxes, sim.radius))
+          brain.sign *= -1;
         brain.roam = 0;
       }
       brain.last = { x: p.x, z: p.z, y: p.y };
-      brain.stuckAt = t + 1.6;
+      brain.stuckAt = t + 0.9;
     }
-    brain.node =
-      beacon &&
-      goal === beacon &&
-      dist(p, beacon) < 1.25 &&
-      clear(p, beacon, sim.boxes)
-        ? p
-        : sim.guide(p, goal);
+    brain.destination = goal;
+    brain.node = waypoint(sim, brain);
+  } else if (
+    sim.world &&
+    brain.node !== p &&
+    brain.node !== brain.destination &&
+    ((Math.hypot(brain.node.x - p.x, brain.node.z - p.z) < 0.38 &&
+      Math.abs((brain.node.y || 0) - (p.y || 0)) < 0.66) ||
+      (p.air && p.dy > 0 && p.y > 2.1 && brain.node.pad))
+  ) {
+    // A one-metre path cell is not a reason to rescan 31 opponents.
+    brain.node = waypoint(sim, brain);
   }
-  if (sim.world && brain.node && brain.node !== p && dist(p, brain.node) < 0.67)
-    brain.next = 0;
   const b = brain.foe,
     seen =
       b &&
       !b.dead &&
       !hidden(p, b, t) &&
+      (!fogged(p, match.progress.clouds, t) || dist(p, b) <= 4) &&
       (!b.type || (b.type === "device" && b.hp > 0)) &&
       p.team !== b.team &&
       clear(p, b, sim.boxes);
@@ -240,16 +346,24 @@ export function direct(c, match, dt) {
     d = seen ? dist(p, b) : Infinity;
   const aim = seen ? b : brain.node;
   const heading =
-    Math.atan2(aim.x - p.x, p.z - aim.z) + (seen ? 0 : (brain.look || 0) * 0.6);
+    aim === p
+      ? p.yaw
+      : Math.atan2(aim.x - p.x, p.z - aim.z) +
+        (seen ? 0 : (brain.look || 0) * 0.6);
   const angle = turn(p.yaw, heading);
   const yaw =
     p.yaw +
     Math.sign(angle) * Math.min(Math.abs(angle), dt * (melee ? 6 : 4) * rate);
   let goal = brain.node;
   const directly =
-    !brain.gather && !brain.pickup && seen && clear(p, b, sim.boxes, 0.42);
+    !brain.gather &&
+    !brain.pickup &&
+    seen &&
+    !(brain.detour > t) &&
+    clear(p, b, sim.boxes, 0.42);
   if (directly) goal = b;
-  const path = Math.atan2(goal.x - p.x, p.z - goal.z) - yaw;
+  const path = Math.atan2(goal.x - p.x, p.z - goal.z);
+  brain.holding = goal === p || (directly && d < 1.4);
   const step =
     goal === p
       ? 0
@@ -273,20 +387,32 @@ export function direct(c, match, dt) {
         ? 0.12 * brain.sign
         : 0.64 * brain.sign
     : 0;
-  let dx =
-      Math.sin(path) * step +
-      side +
-      (brain.escape > t && !directly ? brain.sign * 0.65 : 0),
-    dz = Math.cos(path) * step;
+  const strafe =
+    side +
+    (brain.escape > t && !directly && goal !== p ? brain.sign * 0.85 : 0);
+  const cos = Math.cos(yaw),
+    sin = Math.sin(yaw);
+  // Filter velocity in world coordinates. Turning the view must not rotate
+  // a runner's momentum back through a doorway or off a narrow ramp.
+  let dx = Math.sin(path) * step + cos * strafe,
+    dz = -Math.cos(path) * step + sin * strafe;
   for (const other of match.units) {
     if (other === p || other.dead || Math.abs(other.y - p.y) > 1.5) continue;
     const x = p.x - other.x,
       z = p.z - other.z;
-    if (Math.abs(x) > 1 || Math.abs(z) > 1) continue;
-    const len = Math.hypot(x, z) || 0.01,
-      k = Math.max(0, 1 - len) / len;
-    dx += (x * Math.cos(yaw) + z * Math.sin(yaw)) * k;
-    dz += (x * Math.sin(yaw) - z * Math.cos(yaw)) * k;
+    const space = other.team === p.team ? 1.2 : 1;
+    const squared = x * x + z * z;
+    if (squared >= space * space) continue;
+    if (squared < 1e-8) {
+      const sign = p.id < other.id ? 1 : -1;
+      if ((p.id + other.id) % 2) dx += sign;
+      else dz += sign;
+      continue;
+    }
+    const len = Math.sqrt(squared),
+      k = (space - len) / len;
+    dx += x * k;
+    dz += z * k;
   }
   // Reduce crowd pressure in large classic rooms. Potential builds give humans earlier ranged upgrades.
   const large = match.units.length > 20;
@@ -332,8 +458,8 @@ export function direct(c, match, dt) {
   c.input = {
     jump: !directly && brain.escape > t,
     yaw,
-    x: brain.dx * speed,
-    z: brain.dz * speed,
+    x: (brain.dx * cos + brain.dz * sin) * speed,
+    z: (brain.dx * sin - brain.dz * cos) * speed,
     crouch: !!brain.crouch,
     fire,
     pitch: seen

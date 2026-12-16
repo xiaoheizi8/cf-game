@@ -1,0 +1,338 @@
+.fieldMap {
+  position: absolute;
+  inset: 0;
+  z-index: 36;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at center, #081e3088, #010913e8);
+  color: #eef7ff;
+  --teal: #76f8dc;
+  --hair: #c9eaff26;
+}
+.mapSheet {
+  --side: min(81vh, 58vw, 665px);
+  width: min(94vw, calc(var(--side) + 365px));
+  display: grid;
+  grid-template-columns: var(--side) minmax(0, 1fr);
+  background: #0b1929f7;
+  box-shadow:
+    0 20px 90px #0008,
+    0 0 0 1px #77cff43b;
+}
+.mapStage {
+  position: relative;
+  aspect-ratio: 1;
+  align-self: center;
+  background: #071424;
+}
+.mapStage .radar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  position: static;
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+.mapStage .north,
+.mapStage .mapScale {
+  position: absolute;
+  pointer-events: none;
+  text-align: center;
+  font: bold 11px Arial;
+  color: #d9f8ff;
+  letter-spacing: 0.07em;
+  text-shadow: 1px 1px 2px #000;
+}
+.mapStage .north {
+  top: 3%;
+  right: 4%;
+  padding-top: 11px;
+}
+.north:before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  border-style: solid;
+  border-width: 0 4px 9px;
+  border-color: transparent transparent #d9f8ff;
+}
+.mapScale {
+  left: 4%;
+  bottom: 4%;
+  padding-bottom: 4px;
+  border-bottom: 2px solid #d9f8ff;
+}
+.mapMenu {
+  display: flex;
+  flex-direction: column;
+  height: var(--side);
+  min-width: 0;
+  gap: clamp(8px, 1.8vh, 18px);
+  padding: clamp(14px, 2.7vh, 25px);
+  background: linear-gradient(145deg, #17334a90, transparent 62%);
+  border-left: 1px solid var(--hair);
+}
+.mapTop,
+.mapTools,
+.mapLayers {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.mapTop small {
+  font: bold 11px Arial;
+  color: var(--teal);
+  letter-spacing: 0.09em;
+}
+.mapTop i {
+  display: inline-block;
+  background: currentColor;
+  width: 6px;
+  height: 6px;
+  margin-right: 7px;
+  vertical-align: middle;
+  box-shadow: 0 0 8px #53ffdd;
+}
+.mapSheet .mapTop h2 {
+  font-size: clamp(19px, 3.3vh, 28px);
+  margin: 5px 0 0;
+  font-style: italic;
+}
+.mapSheet button {
+  border: 1px solid var(--hair);
+  background: #91cdf309;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 41px;
+  flex-shrink: 0;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.mapSheet button:hover {
+  background: #5785a552;
+}
+.mapSheet button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.mapTop .mapClose {
+  width: 36px;
+  height: 36px;
+}
+.mapLayers,
+.mapTools {
+  flex-shrink: 0;
+}
+.mapLayers button,
+.mapTools button {
+  flex: 1 1 auto;
+  padding: 0 5px;
+}
+.mapLayers button {
+  height: 34px;
+  font-size: 13px;
+}
+.mapLayers button[aria-pressed="true"] {
+  background: var(--teal);
+  color: #0e222a;
+}
+.mapMenu p {
+  margin: 0;
+  color: #c3d9e5;
+  font-size: 13px;
+}
+.mapMenu p.mapWarning {
+  color: #ffbf70;
+}
+.mapGoals {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+  scrollbar-width: thin;
+  scrollbar-color: #406778 #132333;
+  touch-action: pan-y;
+}
+.fieldMapKey {
+  font-size: 13px;
+  color: #b9cdda;
+  line-height: 1.8;
+  border-top: 1px solid var(--hair);
+  padding-top: 9px;
+}
+.fieldMapKey strong {
+  color: var(--teal);
+}
+.fieldMapKey div {
+  display: flex;
+  gap: 12px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.fieldMapKey span:first-child {
+  color: #ffcf59;
+}
+.fieldMapKey span:nth-child(3) {
+  color: #6fe8ff;
+}
+.fieldMapKey span:nth-child(4) {
+  color: #ffba52;
+}
+.hud .telemetry > span {
+  margin-right: 7px;
+}
+@media (max-height: 675px), (max-width: 840px) {
+  .fieldMapKey {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  .battle .hud .telemetry {
+    font-size: 9px;
+    letter-spacing: 0;
+  }
+  .battle .hud .telemetry > span {
+    margin-right: 4px;
+  }
+}
+.mapGoals button {
+  display: grid;
+  grid-template-columns: 18px 1fr auto 52px;
+  width: 100%;
+  color: var(--target);
+  margin-bottom: 6px;
+  padding-inline: 10px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.mapGoals b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mapGoals strong,
+.mapGoals small {
+  text-align: right;
+  color: #e5f2ff;
+}
+.mapGoals small {
+  font-weight: 400;
+  font-size: 12px;
+  color: #b6cede;
+}
+.mapGoals button[aria-pressed="true"] {
+  border-color: var(--target);
+  background: color-mix(in srgb, var(--target) 11%, transparent);
+}
+.mapBlank {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #a3bfd8;
+  padding: 10px 0;
+}
+.mapSheet .mapGo {
+  background: #ffcc54;
+  color: #0c1a27;
+  border: 0;
+  height: 46px;
+  font-size: 16px;
+}
+.mapSheet .mapGo:hover {
+  background: #ffe089;
+}
+.mapGo kbd {
+  border: 1px solid #55340070;
+  padding: 0 5px;
+  font-size: 12px;
+}
+.hud .radar[role="button"] {
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.hud .radar[role="button"]:hover {
+  filter: brightness(1.13);
+}
+.netLate {
+  color: #ffbd57;
+}
+.hud .callHint {
+  left: 50%;
+  transform: translateX(-50%);
+  top: 18%;
+  font-size: 12px;
+  color: #91f3ff;
+  background: #041827cf;
+  padding: 5px 10px;
+  white-space: nowrap;
+}
+@media (max-height: 570px), (max-width: 880px) {
+  .mapSheet {
+    --side: min(93vh, 52vw);
+    width: min(97vw, calc(var(--side) + 330px));
+  }
+  .mapMenu {
+    padding: 10px 12px;
+    gap: 6px;
+  }
+  .mapSheet button {
+    height: 33px;
+    font-size: 12px;
+  }
+  .mapLayers button {
+    font-size: 11px;
+    padding-inline: 2px;
+    height: 28px;
+  }
+  .mapSheet .mapGo {
+    height: 34px;
+    font-size: 14px;
+  }
+  .mapSheet .mapTop h2 {
+    font-size: 18px;
+    margin: 0;
+  }
+  .mapMenu p,
+  .mapBlank,
+  .mapTop small {
+    font-size: 11px;
+  }
+  .mapTop .mapClose {
+    width: 32px;
+    height: 32px;
+  }
+  .mapGoals button {
+    padding-inline: 6px;
+    grid-template-columns: 16px 1fr auto 38px;
+  }
+  .mapGoals small {
+    font-size: 11px;
+  }
+  .mapLayers {
+    gap: 3px;
+  }
+}
+@media (max-height: 335px), (max-width: 620px) {
+  .mapSheet {
+    --side: min(98vh, 51vw);
+  }
+  .mapMenu {
+    padding: 6px;
+    gap: 4px;
+  }
+  .mapTop small {
+    font-size: 10px;
+  }
+  .mapTools button {
+    font-size: 11px;
+  }
+  .mapMenu p {
+    font-size: 10px;
+  }
+}
